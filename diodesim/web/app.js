@@ -1,0 +1,200 @@
+"use strict";
+
+const $ = id => document.getElementById(id);
+const colors = ["#087e83", "#c16e36", "#547cb7"];
+let defaults, draft, state, saved = [], comparison = null, polling = false, busy = false;
+let fixedMapPeak = null, studyState = null;
+const titles = {overview:"Cavity overview",diode:"Inside the diode",diagnostics:"Output diagnostics",setup:"Experiment setup",studies:"Sweeps & comparison"};
+
+async function api(path, body, binary = false) {
+  const options = body === undefined ? {} : {method:"POST",headers:{"Content-Type":binary?"application/octet-stream":"application/json"},body:binary?body:JSON.stringify(body)};
+  const r = await fetch(path, options);
+  const data = await r.json();
+  if (!r.ok) throw new Error(data.error || `Request failed (${r.status})`);
+  return data;
+}
+function message(text, error=false) { $("message").hidden=false; $("message").textContent=text; $("message").className=error?"error":""; }
+function fmt(v, digits=3) { return v === null || v === undefined || !Number.isFinite(v) ? "—" : (Math.abs(v)>0 && (Math.abs(v)<.001 || Math.abs(v)>=1e5)) ? v.toExponential(2) : Number(v.toFixed(digits)).toLocaleString(); }
+function download(name, value) { const url=URL.createObjectURL(new Blob([JSON.stringify(value,null,2)],{type:"application/json"})); const a=document.createElement("a"); a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000); }
+function scalarInput(id, label, hint="", step="any") {
+  const outer=document.createElement("div"), l=document.createElement("label"), input=document.createElement("input");
+  l.htmlFor=`config-${id}`;l.textContent=label;input.id=l.htmlFor;input.dataset.config=id;input.type="number";input.step=step;
+  input.value=draft[id];input.addEventListener("input",()=>{draft[id]=Number(input.value);});outer.append(l,input);
+  if(hint){const p=document.createElement("p");p.className="hint";p.textContent=hint;outer.append(p);}return outer;
+}
+function buildForm() {
+  const groups={
+    device:[
+      ["orientation","Diode orientation"],["wavelength_nm","Wavelength (nm)"],["gain_length_mm","Gain length (mm)"],["absorber_length_mm","Absorber length (mm)"],
+      ["stripe_width_um","Electrical stripe width (μm)"],["group_index","Group index","Estimated"],["effective_index","Effective phase index","Estimated"],
+      ["fundamental_mhz","Fundamental frequency (MHz)"],["gain_current_a","Gain current (A)"],["absorber_bias_v","Reverse-bias magnitude (V)"]],
+    arm:[["collision_mm","Nominal collision z (mm)","Derived equal-spacing optical midpoint; actual pulse positions are not prescribed"],
+      ["output_fraction","Output power fraction (0–1)"],["grating_gdd_ps2","Grating GDD / arm visit (ps²)"],["filter_bandwidth_thz","Lumped filter RMS bandwidth (THz)","Provisional replacement for a calibrated material bandwidth"],
+      ["left_b_m","Left arm B (m)"],["right_b_m","Right arm B (m)"],["left_c_inv_m","Left arm C (m⁻¹)"],["right_c_inv_m","Right arm C (m⁻¹)"]],
+    material:[["gain_recovery_ps","Gain recovery (ps)"],["absorber_recovery_ps","Absorber recovery at 4.8 V (ps)","Assumed τ ∝ (4.8 / V)²"],
+      ["gain_coefficient_mm","Gain coefficient (mm⁻¹)"],["absorption_coefficient_mm","Absorption at 4.8 V (mm⁻¹)","Assumed absorption ∝ V / 4.8"],
+      ["internal_loss_mm","Internal loss (mm⁻¹)"],["gain_saturation_ps","Gain saturation scale (a.u.·ps)"],["absorber_saturation_ps","Absorber saturation scale (a.u.·ps)"],
+      ["alpha_gain","Gain amplitude–phase factor"],["alpha_absorber","Absorber amplitude–phase factor"]],
+    numerical:[["nx","Lateral cells","16–256; refine to check convergence","1"],["nz","Longitudinal cells","20–1,200; also sets time step","1"],["window_width_um","Lateral window (μm)"],
+      ["noise_amplitude","Noise amplitude","Normalized additive field noise ∝ √Δt"],["seed","Master seed","Integer 0–4,294,967,295","1"]]
+  };
+  for(const [group,fields] of Object.entries(groups)) {
+    const holder=$(group+"-fields");holder.replaceChildren();
+    for(const [key,label,hint,step] of fields){
+      if(key==="orientation"){
+        const d=document.createElement("div"),l=document.createElement("label"),s=document.createElement("select");l.textContent=label;l.htmlFor="config-orientation";s.id=l.htmlFor;
+        for(const [value,text] of [["absorber_right","Gain → absorber (SA on right)"],["absorber_left","Absorber → gain (SA on left)"]]){const o=new Option(text,value);s.add(o);}
+        s.value=draft.orientation;s.onchange=()=>{draft.orientation=s.value;syncOrientationControls();};d.append(l,s);holder.append(d);
+      }else holder.append(scalarInput(key,label,hint,step));
+    }
+  }
+  syncOrientationControls();
+}
+function syncOrientationControls(){
+  if(!draft)return;
+  $("overview-orientation").value=draft.orientation;
+  if($("config-orientation"))$("config-orientation").value=draft.orientation;
+  const current=state?.snapshot?.config?.orientation;
+  const pending=current && current!==draft.orientation;
+  $("orientation-draft-hint").textContent=pending
+    ? "Orientation change pending. Click Start new run to apply it. The diagram below shows the current run; Continue preserves it."
+    : "Choose a side, then click Start new run to apply it. Continue preserves the current diode orientation.";
+}
+$("overview-orientation").onchange=()=>{if(draft){draft.orientation=$("overview-orientation").value;syncOrientationControls();}};
+function view() {
+  const name=location.hash.slice(1) || "overview";
+  const current=titles[name]?name:"overview";
+  document.querySelectorAll(".view").forEach(n=>n.hidden=n.id!==current);
+  document.querySelectorAll(".nav a").forEach(n=>{n.classList.toggle("active",n.hash===`#${current}`);if(n.hash===`#${current}`)n.setAttribute("aria-current","page");else n.removeAttribute("aria-current");});
+  $("view-title").textContent=titles[current];requestAnimationFrame(drawAll);
+}
+function canvasContext(canvas) {
+  const rect=canvas.getBoundingClientRect();if(rect.width<10)return null;
+  const ratio=Math.min(devicePixelRatio||1,2);canvas.width=Math.round(rect.width*ratio);canvas.height=Math.round(rect.height*ratio);
+  const ctx=canvas.getContext("2d");ctx.scale(ratio,ratio);return {ctx,w:rect.width,h:rect.height};
+}
+function chart(id, series, xlabel, ylabel="Normalized value", bounds=null) {
+  const canvas=$(id),p=canvasContext(canvas);if(!p)return;const {ctx,w,h}=p,l=62,r=18,t=28,b=44;
+  let xmin=Infinity,xmax=-Infinity,ymin=Infinity,ymax=-Infinity;
+  for(const a of series){for(const v of a.x||[]){if(Number.isFinite(v)){xmin=Math.min(xmin,v);xmax=Math.max(xmax,v);}}for(const v of a.y||[]){if(Number.isFinite(v)){ymin=Math.min(ymin,v);ymax=Math.max(ymax,v);}}}
+  if(bounds) [xmin,xmax,ymin,ymax]=bounds;
+  if(!Number.isFinite(xmin)){xmin=0;xmax=1;ymin=0;ymax=1;}if(xmin===xmax)xmax=xmin+1;
+  if(ymin>=0)ymin=0;if(ymin===ymax)ymax=ymin+1;
+  ctx.clearRect(0,0,w,h);ctx.font="10px system-ui";ctx.lineWidth=1;
+  for(let i=0;i<5;i++){let y=t+(h-t-b)*i/4;ctx.strokeStyle="#e6eef0";ctx.beginPath();ctx.moveTo(l,y);ctx.lineTo(w-r,y);ctx.stroke();ctx.fillStyle="#748693";ctx.textAlign="right";ctx.fillText(fmt(ymax-(ymax-ymin)*i/4,2),l-9,y+3);let x=l+(w-l-r)*i/4;ctx.textAlign="center";ctx.fillText(fmt(xmin+(xmax-xmin)*i/4,2),x,h-25);}
+  ctx.fillStyle="#617c89";ctx.textAlign="left";ctx.fillText(ylabel,l,14);ctx.textAlign="center";ctx.fillText(xlabel,l+(w-l-r)/2,h-7);
+  ctx.save();ctx.beginPath();ctx.rect(l,t,w-l-r,h-t-b);ctx.clip();
+  series.forEach((a,index)=>{ctx.strokeStyle=a.color||colors[index%3];ctx.lineWidth=1.7;ctx.beginPath();let started=false;for(let i=0;i<(a.x||[]).length;i++){if(!Number.isFinite(a.y[i])){started=false;continue;}const x=l+(a.x[i]-xmin)/(xmax-xmin)*(w-l-r),y=t+(ymax-a.y[i])/(ymax-ymin)*(h-t-b);if(started)ctx.lineTo(x,y);else{ctx.moveTo(x,y);started=true;}}ctx.stroke();});ctx.restore();
+}
+function matrixPeak(data){let peak=1e-30;for(const row of data)for(const value of row)if(value>peak)peak=value;return peak;}
+function heatmap(id,data,carrier=false){
+  const p=canvasContext($(id));if(!p||!data?.length||!state?.snapshot)return;const {ctx,w,h}=p,s=state.snapshot,l=55,t=28,b=42,r=22;
+  const nz=data.length,nx=data[0].length,peak=carrier?1:fixedMapPeak||matrixPeak(data);
+  const buffer=document.createElement("canvas");buffer.width=nz;buffer.height=nx;const bc=buffer.getContext("2d"),img=bc.createImageData(nz,nx);
+  for(let z=0;z<nz;z++)for(let x=0;x<nx;x++){let q=Math.max(0,Math.min(1,data[z][x]/peak)),i=((nx-1-x)*nz+z)*4;img.data[i]=Math.round(240-231*q);img.data[i+1]=Math.round(247-125*q);img.data[i+2]=Math.round(247-120*q);img.data[i+3]=255;}
+  bc.putImageData(img,0,0);ctx.clearRect(0,0,w,h);ctx.imageSmoothingEnabled=false;ctx.drawImage(buffer,l,t,w-l-r,h-t-b);ctx.font="10px system-ui";ctx.fillStyle="#617c89";
+  const length=s.config.gain_length_mm+s.config.absorber_length_mm;ctx.textAlign="center";for(let i=0;i<5;i++)ctx.fillText(fmt(length*i/4,2),l+(w-l-r)*i/4,h-23);
+  ctx.fillText("z along diode (mm) → right",(w+l-r)/2,h-6);ctx.textAlign="left";ctx.fillText("x (μm)",5,13);ctx.textAlign="right";ctx.fillText(fmt(s.config.window_width_um/2,0),l-5,t+4);ctx.fillText("0",l-5,(h+t-b)/2);ctx.fillText(fmt(-s.config.window_width_um/2,0),l-5,h-b);
+  const boundary=s.config.orientation==="absorber_right"?s.config.gain_length_mm:s.config.absorber_length_mm;ctx.strokeStyle="#c16e36";ctx.setLineDash([4,4]);ctx.beginPath();ctx.moveTo(l+(w-l-r)*boundary/length,t);ctx.lineTo(l+(w-l-r)*boundary/length,h-b);ctx.stroke();ctx.setLineDash([]);
+  ctx.textAlign="right";ctx.fillText(`max ${fmt(peak)}`,w-r,14);
+}
+function drawAll(){
+  if(!state?.snapshot)return;const s=state.snapshot;
+  chart("train-chart",[s.train],"Time within cavity window (ns)","Output power (a.u.)");chart("history-chart",[s.history],"Completed round trips","Energy (a.u.)");chart("pulse-chart",[s.pulse],"Local time from strongest peak (ps)");
+  heatmap("plus-map",s.maps.plus);heatmap("minus-map",s.maps.minus);heatmap("carriers-map",s.maps.carriers,true);
+  const zi=Math.min(s.axes.z_mm.length-1,Math.max(0,s.axes.z_mm.findIndex(v=>v>=Number($("slice-z").value))));
+  const actual=Number($("slice-z").value),z=actual>s.axes.z_mm.at(-1)?s.axes.z_mm.length-1:zi;
+  const peak=Math.max(...s.maps.plus[z],...s.maps.minus[z],1e-30);
+  chart("slice-chart",[{x:s.axes.x_um,y:s.maps.plus[z].map(v=>v/peak)},{x:s.axes.x_um,y:s.maps.minus[z].map(v=>v/peak)}],"Lateral position (μm)","Intensity · teal +z / orange −z");
+  chart("spectrum-chart",[s.spectrum],"Frequency offset (THz)","Relative power (dB)");chart("rf-chart",[s.rf],"Frequency (MHz)","Relative power (dB)");chart("compression-chart",[s.pulse,s.compressed],"Local time (ps)","Teal: output · orange: compressed");chart("ac-chart",[s.autocorrelation],"Delay (ps)","Normalized autocorrelation");
+  const channel=s.channels[$("observation").value];chart("spatial-chart",[channel],channel.unit==="mrad"?"Lateral angle (mrad)":"Lateral position (μm)");
+  if(studyState){const done=(studyState.completed||[]).filter(j=>j.run);chart("sweep-chart",[{x:done.map(j=>j.value),y:done.map(j=>j.run.metrics.output_energy_au)}],studyState.plan?.parameter||"Parameter","Output energy (a.u.)");}
+  if(comparison)drawComparison();
+}
+function render(){
+  if(!state?.snapshot)return;const s=state.snapshot,c=s.config,d=s.derived,m=s.metrics;
+  syncOrientationControls();
+  $("run-status").textContent=state.status;$("run-position").textContent=`RT ${fmt(s.fractional_roundtrip,3)} · ${fmt(s.time_ns,3)} ns`;
+  $("run-target").textContent=state.status==="running"?`Automatic pause at RT ${fmt(state.target_roundtrip,0)} · Pause requests next round-trip boundary`:"Paused state is preserved. Continue advances the requested additional round trips.";
+  $("progress").value=state.status==="running"?s.fractional_roundtrip/Math.max(state.target_roundtrip,1):(s.step>0?1:0);
+  for(const id of ["new-run","continue","checkpoint","load-checkpoint","import-checkpoint"] )$(id).disabled=state.status==="running"||busy;
+  $("pause").disabled=state.status!=="running"||busy;
+  $("metric-rt").textContent=s.roundtrip;$("metric-energy").textContent=fmt(m.output_energy_au);$("metric-width").textContent=fmt(m.fwhm_ps,2);$("metric-peaks").textContent=m.peaks_above_30_percent;
+  $("model-notice").textContent=`Uncalibrated numerical prototype. Δt ${fmt(d.dt_ps,4)} ps; ${c.nz} × ${c.nx} diode cells. ${d.dt_ps>.1?"Coarse grid: unsuitable for resolving a 1 ps pulse accurately. ":"Resolution still requires convergence checks. "}No coherent carrier grating, material-polarization dynamics, or carrier diffusion yet. Powers and saturation scales are normalized.`;
+  $("model-notice").classList.toggle("warning",d.dt_ps>.1);
+  const chip=$("chip-order");chip.replaceChildren();for(const key of c.orientation==="absorber_right"?["gain","absorber"]:["absorber","gain"]){const n=document.createElement("span");n.className=key;n.textContent=key==="gain"?`Gain · ${c.gain_length_mm} mm`:`SA · ${c.absorber_length_mm} mm`;chip.append(n);}
+  $("orientation-label").textContent=`Absorber on ${c.orientation==="absorber_right"?"right (output arm)":"left (grating arm)"}`;
+  $("collision-label").textContent=`Nominal optical midpoint z = ${c.collision_mm} mm`;
+  $("resolution-label").textContent=`${d.roundtrip_steps.toLocaleString()} samples / round trip`;
+  $("extraction").textContent=`${fmt(c.output_fraction*100,1)}% output`;
+  $("slice-z").max=c.gain_length_mm+c.absorber_length_mm;
+  $("m2-result").textContent=$("m2").checked?`Selected-channel M²ₓ: ${fmt(s.channels[$("observation").value]?.m2,3)}`:"M²ₓ: calculation off";
+  $("backend-version").textContent=s.solver+" · complex128 / float64";
+  const facts=[["Current / reverse bias",`${c.gain_current_a} A / ${c.absorber_bias_v} V`],["Gain / absorber cells",`${d.gain_cells} / ${d.absorber_cells}`],["Master seed",c.seed],["Left / right arm delay",`${fmt(d.left_delay_ps)} / ${fmt(d.right_delay_ps)} ps`],["Actual sampled fundamental",`${fmt(d.actual_fundamental_mhz,5)} MHz`]];
+  const holder=$("state-facts");holder.replaceChildren();for(const [a,b]of facts){const row=document.createElement("div");row.className="smallstat";const k=document.createElement("span"),v=document.createElement("strong");k.textContent=a;v.textContent=b;row.append(k,v);holder.append(row);}
+  if(state.error)message(state.error,true);else if(s.replay_warning)message(s.replay_warning,true);drawAll();
+}
+async function refreshState(){state=await api("/api/state");$("connection").textContent="Server connected";$("connection").className="badge";render();}
+async function refreshRuns(){
+  saved=await api("/api/runs");for(const id of ["saved-runs","compare-a","compare-b"]){const holder=$(id),previous=holder.value;holder.replaceChildren();if(!saved.length)holder.add(new Option("No saved runs", ""));for(const run of saved)holder.add(new Option(`${run.label} · RT ${run.roundtrip} · seed ${run.config.seed}`,run.id));if(saved.some(r=>r.id===previous))holder.value=previous;}
+  if(saved.length>1 && $("compare-a").value===$("compare-b").value)$("compare-b").selectedIndex=saved.findIndex(r=>r.id!==$("compare-a").value);
+}
+async function action(fn){if(busy)return;busy=true;render();try{await fn();await refreshState();}catch(e){message(e.message,true);}finally{busy=false;render();}}
+function bind(id,fn){$(id).addEventListener("click",()=>action(fn));}
+function increment(){const value=Number($("increment").value);if(!Number.isInteger(value)||value<1||value>10000)throw new Error("Enter a round-trip increment from 1 to 10,000");return value;}
+function readDraft(){const result={...draft};for(const n of document.querySelectorAll("[data-config]")){if(!n.value.trim())throw new Error("Fill every numerical configuration field");result[n.dataset.config]=Number(n.value);}return result;}
+function showEstimate(d){$("grid-estimate").textContent=`Δt = ${fmt(d.dt_ps,5)} ps · Δz = ${fmt(d.dz_um,3)} μm\n${d.gain_cells} gain + ${d.absorber_cells} absorber cells\n${d.roundtrip_steps.toLocaleString()} samples / round trip\nApproximate main state: ${fmt(d.estimated_state_mb,1)} MB (workspace adds overhead)`;}
+function selectedRun(){const id=$("saved-runs").value;if(!id)throw new Error("Save or import a checkpoint first");return id;}
+async function analyze(){await api("/api/analyze",{m2:$("m2").checked,compression_gdd_ps2:Number($("compressor").value)});}
+
+bind("new-run",async()=>{const roundtrips=increment();const v=await api("/api/validate",{config:readDraft()});await api("/api/reset",{config:v.config});fixedMapPeak=null;await api("/api/advance",{roundtrips});message("New numerical run started from noise.");});
+bind("continue",async()=>{await api("/api/advance",{roundtrips:increment()});message("Continuing the existing state and random streams.");});
+bind("pause",async()=>{await api("/api/pause",{});message("Pause requested at the next round-trip boundary.");});
+bind("checkpoint",async()=>{const info=await api("/api/checkpoint",{label:$("checkpoint-label").value||"Saved run"});await refreshRuns();$("saved-runs").value=info.id;message("Checkpoint saved, including all random-generator states.");});
+$("show-saved").onclick=()=>{$("saved-panel").open=!$("saved-panel").open;};
+bind("refresh-runs",refreshRuns);
+bind("load-checkpoint",async()=>{await api("/api/load",{id:selectedRun()});await refreshState();draft={...state.snapshot.config};buildForm();fixedMapPeak=null;message("Checkpoint restored. Continue advances from its saved state.");});
+bind("download-checkpoint",async()=>{const id=selectedRun();const a=document.createElement("a");a.href=`/api/checkpoints/${id}`;a.download=`diodesim-${id}.npz`;a.click();});
+$("import-checkpoint").onchange=e=>action(async()=>{const f=e.target.files[0];if(!f)return;if(f.size>200000000)throw new Error("Portable checkpoint upload limit is 200 MB");await api("/api/import",await f.arrayBuffer(),true);await refreshState();draft={...state.snapshot.config};buildForm();await refreshRuns();fixedMapPeak=null;message("Portable checkpoint imported and restored.");e.target.value="";});
+bind("validate",async()=>{const v=await api("/api/validate",{config:readDraft()});showEstimate(v.derived);message("Draft configuration is valid; the current simulation is unchanged.");});
+bind("regenerate-seed",async()=>{const value=new Uint32Array(1);crypto.getRandomValues(value);draft.seed=value[0];$("config-seed").value=draft.seed;message("New draft seed selected. Start new run to use it; Continue preserves the current streams.");});
+bind("save-config",async()=>{const v=await api("/api/validate",{config:readDraft()});download("diodesim-config.json",v.config);});
+$("import-config").onchange=e=>action(async()=>{const f=e.target.files[0];if(!f)return;const config=JSON.parse(await f.text());const v=await api("/api/validate",{config});draft=v.config;buildForm();showEstimate(v.derived);message("Configuration loaded as a draft. Start new run to apply it.");e.target.value="";});
+bind("reset-draft",async()=>{draft={...defaults};buildForm();message("Draft restored to defaults. Current run is unchanged.");});
+bind("analyze",analyze);$("m2").onchange=()=>action(analyze);
+$("observation").onchange=render;$("slice-z").oninput=()=>{$("slice-label").textContent=Number($("slice-z").value).toFixed(2)+" mm";drawAll();};
+$("fixed-scale").onchange=()=>{fixedMapPeak=$("fixed-scale").checked&&state?.snapshot?Math.max(matrixPeak(state.snapshot.maps.plus),matrixPeak(state.snapshot.maps.minus)):null;drawAll();};
+bind("export-traces",async()=>{if(!state?.snapshot)throw new Error("No numerical state");download("diodesim-traces.json",state.snapshot);});
+
+async function refreshStudy(){
+  const study=await api("/api/study");studyState=study;if(!$("sweep-status"))return;
+  $("sweep-status").textContent=`${study.status} · ${(study.completed||[]).length} / ${study.total||0} jobs · current job ${fmt((study.job_fraction||0)*100,1)}%`;
+  const body=$("sweep-results");body.replaceChildren();for(const job of study.completed||[]){const tr=document.createElement("tr");for(const text of [job.value,job.seed,job.status,job.run?fmt(job.run.metrics.output_energy_au):job.error]){const td=document.createElement("td");td.textContent=text;tr.append(td);}body.append(tr);}
+}
+function drawComparison(){
+  if(!comparison)return;
+  const [a,b]=comparison.map(r=>r.snapshot);
+  for(const [suffix,label]of [["spectrum","Frequency offset (THz)"],["pulse","Local time from peak (ps)"],["spatial",null]]){
+    const key=$("compare-observation").value;
+    const all=suffix==="spatial"?[a.channels[key],b.channels[key]]:[a[suffix],b[suffix]];
+    const x=all.flatMap(x=>x.x),y=all.flatMap(x=>x.y);
+    const bounds=[Math.min(...x),Math.max(...x),Math.min(0,...y),Math.max(...y)||1];
+    const xlabel=label||(all[0].unit==="mrad"?"Lateral angle (mrad)":"Lateral position (μm)");
+    const ylabel=suffix==="spectrum"?"Relative power (dB)":"Normalized intensity";
+    chart(`compare-a-${suffix}`,[all[0]],xlabel,ylabel,bounds);
+    chart(`compare-b-${suffix}`,[{...all[1],color:colors[1]}],xlabel,ylabel,bounds);
+  }
+}
+$("compare-observation").onchange=drawComparison;
+bind("start-sweep",async()=>{
+  const plan={config:readDraft(),parameter:$("sweep-parameter").value,start:Number($("sweep-start").value),stop:Number($("sweep-stop").value),step:Number($("sweep-step").value),replicates:Number($("sweep-replicates").value),roundtrips:Number($("sweep-rt").value),independent_seeds:$("sweep-independent").checked};
+  const result=await api("/api/sweep",plan);message(`Started a ${result.jobs}-job sweep in a separate worker.`);await refreshStudy();
+});
+for(const [id,actionName]of [["pause-sweep","pause"],["resume-sweep","resume"],["stop-sweep","stop"]])bind(id,async()=>{await api(`/api/study/${actionName}`,{});await refreshStudy();});
+bind("export-sweep",async()=>{if(!studyState?.plan)throw new Error("No sweep to export");download("diodesim-sweep.json",studyState);});
+bind("compare",async()=>{if(!$("compare-a").value||!$("compare-b").value)throw new Error("Save two runs before comparing");comparison=await Promise.all([$("compare-a").value,$("compare-b").value].map(id=>api(`/api/runs/${id}`)));const [a,b]=comparison;$("compare-a-title").textContent=a.info.label;$("compare-b-title").textContent=b.info.label;const differences=Object.keys(a.info.config).filter(k=>a.info.config[k]!==b.info.config[k]).map(k=>`${k}: ${a.info.config[k]} → ${b.info.config[k]}`);$("config-diff").textContent=`A: RT ${a.info.roundtrip}, ${a.info.solver}\nB: RT ${b.info.roundtrip}, ${b.info.solver}\nDifferences:\n${differences.join("\n")||"None"}`;drawComparison();});
+bind("export-comparison",async()=>{if(!comparison)throw new Error("Select and compare runs first");download("diodesim-comparison.json",comparison);});
+
+window.addEventListener("hashchange",view);window.addEventListener("resize",()=>requestAnimationFrame(drawAll));
+async function poll(){if(polling)return;polling=true;try{await refreshState();await refreshStudy();}catch(e){$("connection").textContent="Disconnected";$("connection").className="badge amber";}finally{polling=false;}}
+(async()=>{try{const d=await api("/api/defaults");defaults=d.config;draft={...defaults};buildForm();showEstimate(d.derived);await refreshState();if(state.snapshot){draft={...state.snapshot.config};buildForm();}await refreshRuns();view();await refreshStudy();setInterval(poll,1000);}catch(e){message(e.message,true);}})();

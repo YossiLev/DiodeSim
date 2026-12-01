@@ -1,0 +1,148 @@
+"""Serializable, strictly validated inputs. Units are explicit in field names."""
+from dataclasses import asdict, dataclass, fields
+import math
+
+C_MM_PS = 0.299792458
+
+
+@dataclass(frozen=True)
+class Configuration:
+    seed: int = 42
+    orientation: str = "absorber_right"
+    wavelength_nm: float = 1064.0
+    gain_length_mm: float = 4.5
+    absorber_length_mm: float = 0.5
+    stripe_width_um: float = 300.0
+    window_width_um: float = 450.0
+    group_index: float = 3.5
+    effective_index: float = 3.4
+    fundamental_mhz: float = 215.0
+    collision_mm: float = 4.75
+    gain_current_a: float = 5.0
+    absorber_bias_v: float = 4.8
+    output_fraction: float = 0.9
+    nx: int = 32
+    nz: int = 40
+    gain_recovery_ps: float = 2000.0
+    absorber_recovery_ps: float = 20.0
+    gain_coefficient_mm: float = 1.3
+    absorption_coefficient_mm: float = 1.2
+    internal_loss_mm: float = 0.02
+    gain_saturation_ps: float = 25.0
+    absorber_saturation_ps: float = 2.0
+    alpha_gain: float = 2.0
+    alpha_absorber: float = 1.0
+    noise_amplitude: float = 1e-5
+    left_b_m: float = 0.002
+    right_b_m: float = 0.002
+    left_c_inv_m: float = 0.0
+    right_c_inv_m: float = 0.0
+    grating_gdd_ps2: float = 2.0
+    filter_bandwidth_thz: float = 1.0
+
+    @property
+    def length_mm(self):
+        return self.gain_length_mm + self.absorber_length_mm
+
+    @property
+    def dt_ps(self):
+        return self.length_mm * self.group_index / C_MM_PS / self.nz
+
+    @property
+    def roundtrip_steps(self):
+        return round((1e6 / self.fundamental_mhz) / self.dt_ps)
+
+    @property
+    def filter_taps(self):
+        # Cover ±6 characteristic impulse widths; a fixed short FFT block would
+        # wrap strongly dispersed pulses when the temporal grid is refined.
+        sigma_omega = min(2*math.pi*self.filter_bandwidth_thz, math.pi/self.dt_ps)
+        sigma_time = math.hypot(1/sigma_omega, self.grating_gdd_ps2*sigma_omega)
+        return max(65, 2*math.ceil(6*sigma_time/self.dt_ps)+1)
+
+    @property
+    def delay_steps(self):
+        # Collision at optical midpoint for equally spaced pulses. Outside the chip,
+        # the extra geometrical distance is in air. Actual collisions are outcomes.
+        z = self.collision_mm
+        optical = self.group_index * (min(max(z, 0), self.length_mm) - self.length_mm / 2)
+        optical += min(z, 0) + max(z - self.length_mm, 0)
+        external = self.roundtrip_steps - 2 * self.nz
+        difference = 4 * optical / C_MM_PS / self.dt_ps
+        left = round((external - difference) / 2)
+        return left, external - left
+
+    def derived(self):
+        left, right = self.delay_steps
+        return {
+            "dt_ps": self.dt_ps,
+            "dz_um": self.length_mm * 1000 / self.nz,
+            "roundtrip_steps": self.roundtrip_steps,
+            "filter_taps": self.filter_taps,
+            "actual_fundamental_mhz": 1e6 / (self.roundtrip_steps * self.dt_ps),
+            "left_delay_ps": left * self.dt_ps,
+            "right_delay_ps": right * self.dt_ps,
+            "gain_cells": self.nz - round(self.nz * self.absorber_length_mm / self.length_mm),
+            "absorber_cells": round(self.nz * self.absorber_length_mm / self.length_mm),
+            "estimated_state_mb": (self.roundtrip_steps * self.nx * 16 * 2
+                                   + self.nz * self.nx * 16 * 8) / 1e6,
+        }
+
+    def to_dict(self):
+        return asdict(self)
+
+    def changed(self, **updates):
+        return Configuration.from_dict({**self.to_dict(), **updates})
+
+    @classmethod
+    def from_dict(cls, data):
+        if not isinstance(data, dict):
+            raise ValueError("Configuration must be an object")
+        allowed = {f.name for f in fields(cls)}
+        if set(data) - allowed:
+            raise ValueError("Unknown settings: " + ", ".join(sorted(set(data) - allowed)))
+        cfg = cls(**data)
+        for name, value in cfg.to_dict().items():
+            if name == "orientation":
+                continue
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+                raise ValueError(f"{name} must be a finite number")
+        for name, lo, hi in [("seed", 0, 2**32 - 1), ("nx", 16, 256), ("nz", 20, 1200)]:
+            value = getattr(cfg, name)
+            if not isinstance(value, int) or not lo <= value <= hi:
+                raise ValueError(f"{name} must be an integer from {lo} to {hi}")
+        if cfg.orientation not in ("absorber_left", "absorber_right"):
+            raise ValueError("Unknown diode orientation")
+        positive = ["wavelength_nm", "gain_length_mm", "absorber_length_mm", "stripe_width_um",
+                    "window_width_um", "group_index", "effective_index", "fundamental_mhz",
+                    "absorber_bias_v", "gain_recovery_ps", "absorber_recovery_ps",
+                    "gain_saturation_ps", "absorber_saturation_ps", "filter_bandwidth_thz"]
+        for name in positive:
+            if not 1e-9 <= getattr(cfg, name) <= 1e7:
+                raise ValueError(f"{name} must be between 1e-9 and 10,000,000")
+        for name in ["gain_current_a", "gain_coefficient_mm", "absorption_coefficient_mm",
+                     "internal_loss_mm", "noise_amplitude"]:
+            if not 0 <= getattr(cfg, name) <= 100:
+                raise ValueError(f"{name} must be between 0 and 100")
+        for name in ["alpha_gain", "alpha_absorber", "left_b_m", "right_b_m", "left_c_inv_m",
+                     "right_c_inv_m", "grating_gdd_ps2"]:
+            if abs(getattr(cfg, name)) > 1e4:
+                raise ValueError(f"{name} magnitude is too large")
+        if not 0 <= cfg.output_fraction <= 1:
+            raise ValueError("output_fraction must be between 0 and 1")
+        if cfg.window_width_um < cfg.stripe_width_um:
+            raise ValueError("Computational window must cover the electrical stripe")
+        sa_cells = round(cfg.nz * cfg.absorber_length_mm / cfg.length_mm)
+        if not 1 <= sa_cells < cfg.nz:
+            raise ValueError("Grid must contain at least one gain and one absorber cell")
+        if cfg.dt_ps > 100 or cfg.roundtrip_steps < 200 or cfg.roundtrip_steps > 200_000:
+            raise ValueError("Requested grid/time sampling is outside this backend's limits")
+        if min(cfg.delay_steps) < 100 or cfg.delay_steps[0] <= cfg.filter_taps//2:
+            raise ValueError("Collision coordinate leaves an arm too short for the temporal filter")
+        if cfg.filter_taps > 8193:
+            raise ValueError("Dispersion filter needs more than 8,193 taps; reduce GDD or bandwidth")
+        if cfg.derived()["estimated_state_mb"] > 600:
+            raise ValueError("Estimated state exceeds the 600 MB prototype limit; reduce grid resolution")
+        if cfg.gain_coefficient_mm * cfg.length_mm / cfg.nz > 2:
+            raise ValueError("Gain per cell too large; refine nz or reduce gain coefficient")
+        return cfg

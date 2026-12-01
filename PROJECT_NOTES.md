@@ -1,6 +1,6 @@
 # DiodeSim — project and physics handoff
 
-Last updated: 2026-11-25 (Asia/Jerusalem).
+Last updated: 2026-12-01 (Asia/Jerusalem).
 
 ## Purpose and current stage
 
@@ -16,7 +16,7 @@ The user explicitly requested these stages:
 4. Produce a complete UI design for inspection and revision.
 5. Build the simulation.
 
-**We are still in stage 1. No simulation code, software architecture, or UI has been approved or implemented.** This file records the discussion; it does not authorize advancing stages automatically.
+**Current status: the user explicitly authorized implementation after reviewing the UI and choosing a Python server with an HTML/JavaScript client. A first working application and provisional numerical backend now exist.** Historical stage-1 and static-only statements below describe earlier decisions; the implementation entry at the end is the current handoff. Physical parameter calibration and final equations remain open.
 
 ## Experimental system: user-confirmed facts
 
@@ -199,3 +199,113 @@ The formal numeric inventory is stage 3; these are currently unresolved physics 
 ## Immediate continuation
 
 Review this physical summary with the user, continue stage 1 as needed, and agree on the physical approximation level before software design. The leading candidate is bidirectional complex envelopes with local x–z carrier dynamics and explicit treatment of any collision grating, while validating the vertical-mode and material-polarization reductions. Do not seed a predetermined two-pulse/Gaussian solution as a substitute for spontaneous formation and mode selection.
+
+## Continuation — 2026-12-01: representation discussion and UI review
+
+This entry supersedes the earlier instruction to remain exclusively in stage 1: the user has now explicitly requested UI design mockups. A final physical equation set and software architecture are still undecided; building the numerical simulation has not been requested yet.
+
+Representation discussed:
+
+- A field history at each reference plane is E(x,t); external arms need not be meshed along every free-space longitudinal point.
+- The user proposes one near-identity round-trip ABCD map per arm. For arbitrary fields this defines a paraxial diffraction operator rather than a fixed Gaussian q parameter. Horizontal and vertical maps may differ; delay, phase, loss, and dispersion remain separate.
+- The user proposes FFT processing of time blocks for dispersion. Blocks require overlap/guards and sufficient temporal support to avoid artificial wraparound; feedback must remain causal.
+- A convenient possible grid has diode dz approximately vg*dt, advancing one cell per step. This is not a mandatory numerical method.
+- With illustrative ng = 3.5 and dt = 0.05 ps: diode dz approximately 4.3 micrometers; approximately 1,050 gain cells plus 117 absorber cells. Exact alignment is a later numerical choice.
+- At 215 MHz, approximately 93,023 time samples span a full 4.65 ns round trip. This includes two diode passages: approximately 2,333 travel samples in the chip and approximately 90,690 in the external arms. There is one physical diode grid holding both fields.
+- With 256 lateral samples the illustrative diode grid has approximately 299,000 spatial locations. Beam history storage is manageable, but updating every diode cell every temporal step for many round trips may dominate cost. Benchmark before promising interactive run speed.
+- Material populations are shared by both optical directions, not independent carrier reservoirs. More detailed states may include separate electron/hole or energy/momentum populations. If explicit material polarization is retained it can have directional components P_plus and P_minus. Carrier-grating phase means spatial phase of a population pattern, not an optical phase attached to individual carriers.
+
+UI request and delivered concept:
+
+- User requested a `Design` folder with one or more sample HTML files, **no JavaScript**, showing proposed controls and data displays for review.
+- `Design/index.html`: cavity schematic, pulse count and duration, full-round-trip pulse train, pulse detail, startup evolution, playback concept, gain/bias/collision/GDD/extraction controls.
+- `Design/diode.html`: separate forward/backward x–z intensity maps, shared carrier-density map, carrier-grating magnitude map, lateral slice, time/slice/quantity controls.
+- `Design/diagnostics.html`: optical and RF spectra, external compression, autocorrelation, mirror-plane lateral profile, observation-plane selection and measurement-overlay/import concepts.
+- `Design/setup.html`: geometry, arm delay and ABCD concepts, material parameter provenance, physics choices, numerical grid and noise/storage controls.
+- Shared `Design/styles.css`; local SVG figures embedded in HTML; no fonts, libraries, or other remote assets required. Open index.html directly in a browser. Transfer the entire Design directory.
+- All plotted data are explicitly illustrative and controls disabled. Links and native HTML details expanders work. No numerical simulation, measurement import, or working run/export functionality is implemented.
+- Sample GDD, ABCD entries, delay values, carrier maps and profiles are design placeholders, not calibrated physical inputs or predictions. Controls and plots are proposals to revise with the user.
+- Desktop overview and diode views were visually inspected with headless Chrome; static checks verified no scripts/event handlers and valid local file links. Responsive styles are provided.
+
+Next step: user inspects the HTML views and requests revisions to the controls, layout, and displayed quantities. Preserve the physics discussions while avoiding premature solver implementation.
+
+### UI review revision 02
+
+The user reviewed the initial mockups positively and requested the following additions. All have been reflected in the static HTML design; the simulation itself remains unimplemented.
+
+1. **Reversible diode orientation:** configuration chooses gain→absorber or absorber→gain from left to right. Arms and output coupler stay fixed. z=0 remains the left facet; absorber coordinates become either 4.5–5.0 mm or 0–0.5 mm. Mockups show both orientations in setup, while the selected example maps remain absorber-on-right. Changes apply before a new run.
+2. **Additional lateral observation channels:** both end mirrors; entering and exiting fields separately at each diode facet (four directional channels); output near field and far field. Diagnostics shows a selected-plane plot plus an expandable eight-channel comparison. Far field uses angle in mrad. Direction labels refer to physical propagation, independent of electrical orientation.
+3. **Optional lateral M²:** calculation checkbox and per-profile result placeholders. Proposed calculation uses second moments of the complex field, not a Gaussian fit to intensity. Temporal weighting can be pulse-integrated, instantaneous, or averaged over round trips. No calculated M² values are claimed in this static design.
+4. **Incremental advancement:** numeric round-trip increment for each Start/Continue, with automatic pause after that increment. Example: paused at RT 1,600, increment 100, next pause RT 1,700. Manual Pause/Continue remains. The user can change the increment between continuations.
+5. **Reproducible randomness:** master seed is part of configuration; Regenerate seed selects a new independent run without modifying a paused run's PRNG states. Independent source streams (initialization, ongoing noise, etc.) derive from the master seed with their mapping saved.
+
+To satisfy the user's wish to resume later, mockups also distinguish Save/Load configuration from Save/Load checkpoint. Configuration plus seed reproduces startup under the same numerical conditions; continuation needs fields, material state, arm/dispersion buffers, integration state, time, and current state of every random stream. Solver version/settings must accompany the saved data; cross-backend bitwise reproducibility is not promised.
+
+Validation: no JavaScript or event handlers, links and fragment targets checked, all eight spatial channels present, revised overview and spatial diagnostics visually inspected in Chrome. All run/seed/orientation/M² controls remain disabled as appropriate for the requested static mockup.
+
+An optional question was sent asking whether later designs should include parameter sweeps (e.g. collision position / absorber bias), side-by-side saved-run comparisons, both, or neither. These additional features were not implemented pending user preference.
+
+### UI review revision 03 — user requested both study features
+
+The user answered **both parameter sweeps and side-by-side run comparison**. Added `Design/experiments.html` and a fifth navigation entry on every page. All remain static HTML/CSS with no JavaScript.
+
+- Sweep controls: physical parameter, inclusive range/step, optional second axis, realizations per point, fixed-total-delay versus fixed-opposite-arm collision scans, startup from noise/same checkpoint/ordered continuation, and shared versus independently derived seed sets.
+- Shared seed sets depend on master seed and replicate identifier, omitting parameter-point identifier; independent sets also include point identifier. Preserve these mappings with the study.
+- Per-job round-trip budget, initial interval to discard, analysis window, and final checkpoint option. A finite job is not automatically assumed converged. Ordered scans are explicitly distinguished because of possible path dependence.
+- Example plan: collision z from 4.2 through 5.3 mm in 0.1 mm steps, 12 points × 3 realizations = 36 jobs; maximum 2,000 RT each. Queue contains no completed results. Summary controls support distributions across realizations and optional 2D maps.
+- Saved-run comparison: two selectors, configuration/provenance differences, analysis interval, physical observation channel, pulse choice, time alignment, and normalization. Same-axis side-by-side example spectra, pulse envelopes, and lateral profiles. Optional overlay display and export layout controls are shown.
+- Comparison examples are synthetic and clearly labeled; actual derived metrics are blank because no runs are loaded. No real sweep, checkpoint, import, or comparison engine has been built.
+- Validated five-page navigation, local links/fragment anchors, disabled mock controls, absence of JavaScript, and Chrome rendering of the new page. README updated for all five pages.
+
+Continue design review with the user; simulation implementation and final numerical formulation remain separate future work.
+
+## Implementation started — 2026-12-01
+
+The user accepted the recommendation of a **Python application server, separate numerical workers, and compiled C/C++ or GPU acceleration only where profiling justifies it**, then explicitly said to start building. Implementation is now authorized; do not treat the earlier stage boundary as a continuing prohibition.
+
+### Running the application
+
+- From the repository root: `python3 -m diodesim`, then open `http://127.0.0.1:8765`.
+- Requires Python 3.10+ and NumPy. Both are available on this machine. `pyproject.toml` supports installation and the `diodesim` console entry point; test dependency is pytest.
+- No frontend build, Node dependency, CDN, or external font. The working client is `diodesim/web/`, separate from the untouched static concept files in `Design/`.
+- Local-only standard-library HTTP/JSON server for this first version. It launches numerical work in a spawned process, keeping HTTP responsive. A sweep uses its own worker, separate from the active single run.
+- Saved state lives in `.diodesim/runs/` by default, ignored by Git. Use `--data-dir` and `--port` to change storage and port.
+- Read `README.md` for operation, structure and checks, and `MODEL.md` for the actual equations and limitations.
+
+### Working software features
+
+- Start from noise; Pause at next round-trip boundary; Continue for a requested positive increment with automatic pause. New-run draft configuration is separate from an existing run's state.
+- Editable device geometry, gain current, absorber bias, orientation, grid, carrier assumptions, arm B/C transforms, dispersion and output extraction. Configuration validation reports derived timestep, grid and approximate memory and rejects excessive allocations.
+- Master seed, regeneration for a new run, and three independent streams for initialization/forward/backward noise. Sweeps derive their per-replicate seeds explicitly.
+- Configuration JSON import/export. Complete checkpoint save/load and portable NPZ download/import. Checkpoints use no pickle and include arrays, carrier state, arm delays and temporal-filter histories/indices, diagnostic accumulators, current step, all RNG states, solver version, Python/NumPy versions and precision. Same-environment replay is tested; cross-backend/version bitwise identity is not promised, and differing checkpoint environments are reported.
+- Actual output history, strongest-feature FWHM, energy evolution, optical/RF spectra, autocorrelation, external-GDD postprocessing, x–z forward/backward maps, normalized shared excited fraction, and lateral slices.
+- All eight observation channels and optional lateral M² using complex-field second-moment accumulators over the corresponding cavity window. No independent Gaussian beam constraint. Mirror-plane channels are explicitly labeled effective midpoint proxies; output is referred to the right diode plane pending the actual optical prescription.
+- One-dimensional parameter sweeps with noise restart per point, same/independent seed sets, replicates, per-job round-trip limit, pause/resume/stop, final checkpoints, live result table/plot and JSON export.
+- Saved-run comparisons with configuration differences, same-axis side-by-side spectra and peak-centered envelopes, and JSON export.
+
+### Provisional numerical backend — not validated experimental physics
+
+- Solver identifier `traveling-wave-normalized-2`. NumPy complex128 fields E_plus(z,x), E_minus(z,x); one shared normalized excited fraction N(z,x). Vertical direction is reduced out.
+- One-cell propagation per timestep, local analytic frozen-field carrier recovery/saturation, carrier-dependent complex gain, transverse Fourier diffraction, finite injected stripe and padded absorbing boundaries, independent additive noise, two external circular delay buffers, output coupling on right-arm return.
+- A causal FIR models left-arm Gaussian spectral filtering and GDD. Its length scales with dispersion/sampling rather than assuming independent short periodic FFT blocks. The FIR center delay is subtracted from the arm's pure delay; total round-trip delay remains correct.
+- Restricted arm maps are B propagation then C phase (ray matrix [[1,B],[C,1+BC]]), not full arbitrary ABCD. Full calibrated optical prescription remains to be implemented.
+- **There is no coherent carrier grating, explicit material polarization, carrier diffusion/current spreading, residual facet feedback, calibrated spectral susceptibility, or thermal response yet.** Shared saturation is present; coherent collision physics is not. No fake grating map is supplied.
+- Field power/energy and saturation scales are normalized, not watts/joules. N is an excited fraction, not density in m^-3. Pump law and voltage dependence are explicitly uncalibrated, exposed in setup and documented in MODEL.md. They must be replaced/validated against the experimental device.
+- Default 40 z × 32 x grid gives dt ≈ 1.459 ps and 3,187 samples/round trip. This is a fast workflow grid, **not sufficient for a converged 1 ps calculation**. nz=1,200 gives dt ≈ 0.049 ps, at considerably higher CPU cost. General scientific conclusions require resolution studies.
+- No imposed pulse number, relative phase locking, Gaussian lateral mode or prerecorded output curve. The local-maxima count is a threshold diagnostic, not a declaration of mode locking.
+- RF is currently one cavity window, so resolution is approximately the fundamental frequency; no narrow linewidth claims. Sweep metrics are final-window diagnostics without assumed stationary averaging.
+
+### Validation and next work
+
+- Numerical tests cover grid/delay budget, material orientation, zero-noise zero-field behavior, shared depletion/bleaching, bounded populations, Gaussian second-moment M², peak-preserving display decimation, seeds and exact checkpoint replay including populated delay histories.
+- API/process integration tests exercise actual local HTTP server, incremental stop, manual pause boundary, invalid inputs, checkpoint continuation and a small multi-point sweep.
+- Optional `tests/browser_smoke.py` uses Chrome CDP plus websocket-client to exercise real client buttons, checkpoint import, M², all views, comparison and a sweep; it is separate from the normal dependency-light pytest suite.
+- Main backend integration boundary for acceleration: `TravelingWaveSolver.advance(steps)`. Move substantial batched work into compiled kernels after profiling, without per-cell foreign-function calls or unnecessary array copies. No custom C or CUDA is implemented yet.
+- Remaining design features include two-axis sweeps, ordered continuation scans, measurement import, full snapshot playback, longer-record RF analysis and calibrated physical camera planes. These are not claimed as working in the live client.
+- Most important next scientific tasks: agree on calibrated material variables/laws and units, add and validate coherent grating coupling and transport, resolve bandwidth/index response, implement the actual optical transfer, establish convergence and benchmark fine-resolution kernels before acceleration.
+
+Implementation verification: **24 pytest tests passed**, JavaScript syntax and client asset/ID checks passed, and the real-browser smoke workflow passed with no JavaScript exceptions. The latter included two distinct saved runs in comparison, portable checkpoint import, M² and a completed sweep. Test artifacts were kept in temporary directories; the application was then started on port 8765 with the default project data directory and an empty, paused RT-0 state. Start it again with `python3 -m diodesim` if that development process is no longer running.
+
+### Orientation control discoverability
+
+The user could not find the orientation selector under Experiment setup → Device & cavity. Added a synchronized **Absorber side · next new run** selector directly above the overview cavity diagram. It edits the same draft as Setup. A pending-change hint explains that Start new run applies the orientation and resets state; Continue and the diagram preserve/show the existing run. Both left/grating-arm and right/output-arm options are available. JavaScript syntax and placement/options were checked. No user-run server process was restarted or modified by this UI edit; reload the browser to load the updated assets.

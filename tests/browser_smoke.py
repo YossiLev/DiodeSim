@@ -1,0 +1,107 @@
+"""Optional real-browser check. Requires websocket-client and a Chrome CDP port.
+
+Start the app and Chrome with --remote-debugging-port=9222, then run this file.
+This is intentionally separate from the dependency-light pytest suite.
+"""
+import base64
+import json
+from pathlib import Path
+import time
+import urllib.request
+
+import websocket
+
+
+def main():
+    tabs = json.load(urllib.request.urlopen("http://127.0.0.1:9222/json"))
+    page = next((t for t in tabs if t["type"] == "page" and "8765" in t["url"]), None)
+    if page is None:
+        request = urllib.request.Request("http://127.0.0.1:9222/json/new?http://127.0.0.1:8765", method="PUT")
+        page = json.load(urllib.request.urlopen(request))
+    ws = websocket.create_connection(page["webSocketDebuggerUrl"], origin="http://localhost:9222", timeout=20)
+    serial = 0
+    errors = []
+
+    def call(method, params=None):
+        nonlocal serial
+        serial += 1
+        ident = serial
+        ws.send(json.dumps({"id": ident, "method": method, "params": params or {}}))
+        while True:
+            response = json.loads(ws.recv())
+            if response.get("method") == "Runtime.exceptionThrown":
+                errors.append(response["params"]["exceptionDetails"])
+            if response.get("id") == ident:
+                if "error" in response:
+                    raise AssertionError(response["error"])
+                return response.get("result", {})
+
+    def evaluate(expression):
+        result = call("Runtime.evaluate", {"expression": expression, "awaitPromise": True,
+                                          "returnByValue": True})
+        if "exceptionDetails" in result:
+            raise AssertionError(result["exceptionDetails"])
+        return result.get("result", {}).get("value")
+
+    def wait(expression, timeout=20):
+        end = time.monotonic()+timeout
+        while time.monotonic() < end:
+            if evaluate(expression):
+                return
+            time.sleep(.15)
+        raise AssertionError("Browser timed out: "+expression)
+
+    def click(ident):
+        evaluate(f'document.getElementById({json.dumps(ident)}).click()')
+
+    call("Runtime.enable")
+    call("Page.enable")
+    call("Page.reload", {"ignoreCache": True})
+    wait('typeof draft !== "undefined" && !!draft && !polling && !!state?.snapshot')
+    evaluate('draft.nx=16;draft.nz=20;draft.orientation="absorber_left";buildForm();document.getElementById("increment").value="1"')
+    click("new-run")
+    wait('state?.status === "paused" && state?.snapshot?.roundtrip===1 && !busy')
+    assert evaluate('state.snapshot.config.orientation') == "absorber_left"
+    assert evaluate('state.snapshot.metrics.output_energy_au') > 0
+    evaluate('document.getElementById("checkpoint-label").value="Browser checkpoint A"')
+    click("checkpoint")
+    wait('saved.length>=1 && !busy')
+    first_id = evaluate('document.getElementById("saved-runs").value')
+    click("continue")
+    wait('state?.status === "paused" && state?.snapshot?.roundtrip===2 && !busy')
+    evaluate('document.getElementById("checkpoint-label").value="Browser checkpoint B"')
+    click("checkpoint")
+    wait('saved.length>=2 && !busy')
+    evaluate(f'document.getElementById("saved-runs").value={json.dumps(first_id)}')
+    click("load-checkpoint")
+    wait('state?.snapshot?.roundtrip===1 && !busy')
+    # Exercise the portable binary import API from the browser's own origin.
+    evaluate(f'''(async()=>{{const blob=await (await fetch("/api/checkpoints/{first_id}")).arrayBuffer();await api("/api/import",blob,true);await refreshState();}})()''')
+    assert evaluate('state.snapshot.roundtrip') == 1
+    evaluate('location.hash="diagnostics"')
+    click("m2")
+    wait('state?.snapshot?.metrics?.m2_output !== null && !busy')
+    for name in ["overview", "diode", "diagnostics", "setup", "studies"]:
+        evaluate(f'location.hash={json.dumps(name)}')
+        wait(f'document.getElementById({json.dumps(name)}).hidden===false')
+        overflow = evaluate('document.documentElement.scrollWidth > innerWidth+2')
+        assert not overflow, name
+    click("compare")
+    wait('comparison !== null && !busy')
+    assert evaluate('document.getElementById("config-diff").textContent.includes("A: RT")')
+    assert evaluate('comparison[0].info.id !== comparison[1].info.id')
+    evaluate('document.getElementById("sweep-start").value="4.8";document.getElementById("sweep-stop").value="4.8";document.getElementById("sweep-rt").value="1"')
+    click("start-sweep")
+    wait('studyState?.status === "complete" && studyState?.completed?.length===1')
+    assert evaluate('studyState.completed[0].status') == "complete"
+    evaluate('location.hash="diode"')
+    time.sleep(.2)
+    screenshot = call("Page.captureScreenshot", {"format": "png"})
+    Path("/tmp/diodesim-browser-checked.png").write_bytes(base64.b64decode(screenshot["data"]))
+    assert not errors, errors
+    ws.close()
+    print("Browser PASS: start, increment, orientation, checkpoint save/load/import, M², five views, comparison, sweep; no JS exceptions.")
+
+
+if __name__ == "__main__":
+    main()

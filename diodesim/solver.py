@@ -1,0 +1,362 @@
+"""Provisional bidirectional x-z envelope solver.
+
+No prescribed pulses, measured output curves, or Gaussian transverse constraint.
+The normalized material law is deliberately documented as uncalibrated.
+"""
+import json
+import math
+import platform
+from pathlib import Path
+import zipfile
+
+import numpy as np
+
+from .config import Configuration
+
+SOLVER_VERSION = "traveling-wave-normalized-2"
+CHANNELS = ["left_mirror", "right_mirror", "left_in", "left_out", "right_in",
+            "right_out", "output_near", "output_far"]
+
+
+def normalized(values):
+    values = np.asarray(values, dtype=float)
+    peak = float(np.max(values)) if values.size else 0
+    return (values / peak if peak > 0 else values).tolist()
+
+
+def decimate(x, y, limit=800, peak=False):
+    """Keep narrow pulses in a full-cavity view rather than skipping their peaks."""
+    x, y = np.asarray(x), np.asarray(y)
+    if len(x) <= limit:
+        return {"x": x.tolist(), "y": y.tolist()}
+    edges = np.linspace(0, len(x), limit + 1, dtype=int)
+    inds = [a + np.argmax(y[a:b]) if peak else (a + b - 1) // 2
+            for a, b in zip(edges[:-1], edges[1:])]
+    return {"x": x[inds].tolist(), "y": y[inds].tolist()}
+
+
+def m_squared(field, x_m):
+    """Second-moment M² of an incoherent temporal mixture of scalar fields.
+
+    kx = -i d/dx; M² = 2 sqrt(var(x)var(kx)-cov(x,kx)^2).
+    Finite periodic window must contain the tails; no intensity-only Gaussian fit.
+    """
+    e = np.atleast_2d(field)
+    dx = x_m[1] - x_m[0]
+    k = 2 * np.pi * np.fft.fftfreq(len(x_m), d=dx)
+    ke = np.fft.ifft(np.fft.fft(e, axis=-1) * k, axis=-1)
+    intensity = np.abs(e)**2
+    power = float(intensity.sum())
+    if power <= 1e-28:
+        return None
+    ex = float((intensity * x_m).sum() / power)
+    ex2 = float((intensity * x_m**2).sum() / power)
+    ek = float(np.real((e.conj() * ke).sum()) / power)
+    ek2 = float((np.abs(ke)**2).sum() / power)
+    exk = float(np.real((e.conj() * ke * x_m).sum()) / power)
+    det = (ex2 - ex**2) * (ek2 - ek**2) - (exk - ex * ek)**2
+    return float(2 * np.sqrt(max(det, 0)))
+
+
+def m2_from_moments(moments):
+    power, x, x2, k, k2, xk = moments
+    if power <= 1e-28:
+        return None
+    det = (x2/power-(x/power)**2)*(k2/power-(k/power)**2)-(xk/power-x*k/power**2)**2
+    return float(2*np.sqrt(max(0, det)))
+
+
+class DelayArm:
+    def __init__(self, delay, nx, transfer, kernel=None):
+        self.kernel = np.array([1.0], dtype=complex) if kernel is None else kernel
+        self.history = np.zeros((len(self.kernel), nx), dtype=complex)
+        # A symmetric FIR adds its center delay; remove it from pure storage delay.
+        self.buffer = np.zeros((delay - len(self.kernel)//2, nx), dtype=complex)
+        self.index = 0
+        self.hindex = 0
+        self.transfer = transfer
+
+    def step(self, incoming):
+        delayed = self.buffer[self.index].copy()
+        self.buffer[self.index] = incoming
+        self.index = (self.index + 1) % len(self.buffer)
+        if len(self.kernel) > 1:
+            self.history[self.hindex] = delayed
+            order = (self.hindex - np.arange(len(self.kernel))) % len(self.kernel)
+            delayed = np.sum(self.history[order] * self.kernel[:, None], axis=0)
+            self.hindex = (self.hindex + 1) % len(self.kernel)
+        return np.fft.ifft(np.fft.fft(delayed) * self.transfer)
+
+
+class TravelingWaveSolver:
+    def __init__(self, config):
+        self.config = config
+        self.environment = {"numpy": np.__version__, "python": platform.python_version(),
+                            "backend": "numpy-cpu", "precision": "complex128/float64"}
+        self.replay_warning = None
+        c = config
+        self.x_um = (np.arange(c.nx) + .5 - c.nx/2) * c.window_width_um / c.nx
+        self.z_mm = (np.arange(c.nz) + .5) * c.length_mm / c.nz
+        n_abs = round(c.nz * c.absorber_length_mm / c.length_mm)
+        self.gain_mask = np.ones(c.nz, dtype=bool)
+        self.gain_mask[:n_abs] = c.orientation != "absorber_left"
+        self.gain_mask[-n_abs:] = c.orientation == "absorber_left"
+        self.stripe = (np.abs(self.x_um) < c.stripe_width_um/2).astype(float)
+        # A padded absorbing numerical boundary, not an extra intracavity slit.
+        edge = np.maximum(0, (np.abs(self.x_um)-.42*c.window_width_um)/(.08*c.window_width_um))
+        self.edge = np.exp(-.2 * edge**4)
+        seeds = np.random.SeedSequence(c.seed).spawn(3)
+        self.rng_initial, self.rng_plus, self.rng_minus = [np.random.default_rng(s) for s in seeds]
+        self.plus = self._noise(self.rng_initial, (c.nz, c.nx)) * c.noise_amplitude
+        self.minus = self._noise(self.rng_initial, (c.nz, c.nx)) * c.noise_amplitude
+        self.carriers = np.where(self.gain_mask[:, None], self.pump, 0.0) * np.ones((1, c.nx))
+        self.carriers *= self.stripe
+        wavelength_m = c.wavelength_nm * 1e-9
+        self.kx = 2*np.pi*np.fft.fftfreq(c.nx, d=c.window_width_um/c.nx*1e-6)
+        self.kvac = 2*np.pi/wavelength_m
+        self.diffract = np.exp(-1j*self.kx**2*(c.length_mm/c.nz*1e-3)
+                               / (2*self.kvac*c.effective_index))
+        left_steps, right_steps = c.delay_steps
+        omega = 2*np.pi*np.fft.fftfreq(c.filter_taps, d=c.dt_ps)
+        response = np.exp(-.5*(omega/(2*np.pi*c.filter_bandwidth_thz))**2
+                          - .5j*c.grating_gdd_ps2*omega**2)
+        kernel = np.fft.fftshift(np.fft.ifft(response))
+        self.left = DelayArm(left_steps, c.nx, self.arm_transfer(c.left_b_m), kernel)
+        self.right = DelayArm(right_steps, c.nx, self.arm_transfer(c.right_b_m))
+        self.step_number = 0
+        self.output = np.zeros((c.roundtrip_steps, c.nx), dtype=complex)
+        self.profiles = np.zeros((len(CHANNELS), c.nx))
+        self.profile_sums = np.zeros_like(self.profiles)
+        # Temporal mixtures require sums of moments, not averages of per-slice M².
+        self.moment_sums = np.zeros((7, 6))
+        self.moments = np.zeros((7, 6))
+        self.last_fields = np.zeros((len(CHANNELS), c.nx), dtype=complex)
+        self.history = []
+
+    @property
+    def pump(self):
+        return self.config.gain_current_a / (self.config.gain_current_a + 1.0)
+
+    @staticmethod
+    def _noise(rng, shape):
+        return (rng.standard_normal(shape) + 1j*rng.standard_normal(shape)) / np.sqrt(2)
+
+    def arm_transfer(self, b_m):
+        return np.exp(-1j*self.kx**2*b_m/(2*self.kvac))
+
+    def arm_field(self, e, b_m, c_inv_m):
+        """Restricted first-order map: free B followed by a thin phase C.
+
+        This is not a general ABCD map; UI and documentation expose that limit.
+        """
+        return np.fft.ifft(np.fft.fft(e)*self.arm_transfer(b_m)) * np.exp(
+            .5j*self.kvac*c_inv_m*(self.x_um*1e-6)**2)
+
+    def advance(self, steps):
+        c = self.config
+        dt = c.dt_ps
+        dz = c.length_mm/c.nz
+        gain = self.gain_mask[:, None]
+        # Explicitly provisional bias law, relative to reference bias 4.8 V.
+        bias_scale = c.absorber_bias_v/4.8
+        tau = np.where(gain, c.gain_recovery_ps, c.absorber_recovery_ps/bias_scale**2)
+        sat = np.where(gain, c.gain_saturation_ps, c.absorber_saturation_ps)
+        target = np.where(gain, self.pump, 0.0) * self.stripe
+        alpha = np.where(gain, c.alpha_gain, c.alpha_absorber)
+        for _ in range(steps):
+            left_out = self.minus[0].copy()
+            right_out = self.plus[-1].copy()
+            left_in = self.left.step(left_out)
+            right_before_coupler = self.right.step(right_out)
+            # C phase is separate from the B transfer inside each delay arm.
+            left_in *= np.exp(.5j*self.kvac*c.left_c_inv_m*(self.x_um*1e-6)**2)
+            right_before_coupler *= np.exp(.5j*self.kvac*c.right_c_inv_m*(self.x_um*1e-6)**2)
+            left_in *= math.sqrt(.995)
+            output = math.sqrt(c.output_fraction) * right_before_coupler
+            right_in = math.sqrt((1-c.output_fraction)*.995) * right_before_coupler
+            intensity = np.abs(self.plus)**2 + np.abs(self.minus)**2
+            stim = intensity/sat
+            # Exact frozen-field solution of local population equation.
+            rate = 1/tau + stim
+            drive = target/tau + np.where(gain, 0, stim)
+            equilibrium = drive/rate
+            old_carriers = self.carriers
+            self.carriers = equilibrium + (old_carriers-equilibrium)*np.exp(-rate*dt)
+            mid = .5*(old_carriers+self.carriers)
+            local_gain = np.where(gain, c.gain_coefficient_mm*(mid-.3),
+                                  -c.absorption_coefficient_mm*bias_scale*(1-mid))
+            local_gain = local_gain*self.stripe-c.internal_loss_mm
+            # Out-of-stripe material is lossy; actual guiding/cladding is unknown.
+            local_gain -= (1-self.stripe)*3.0
+            factor = np.exp(.5*dz*(local_gain - 1j*alpha*local_gain))
+            self.plus[1:] = self.plus[:-1]
+            self.plus[0] = left_in
+            self.minus[:-1] = self.minus[1:]
+            self.minus[-1] = right_in
+            self.plus *= factor
+            self.minus *= factor
+            self.plus = np.fft.ifft(np.fft.fft(self.plus, axis=1)*self.diffract, axis=1)
+            self.minus = np.fft.ifft(np.fft.fft(self.minus, axis=1)*self.diffract, axis=1)
+            noise_scale = c.noise_amplitude*np.sqrt(dt)*np.sqrt(self.carriers)*self.stripe
+            self.plus += noise_scale*self._noise(self.rng_plus, self.plus.shape)
+            self.minus += noise_scale*self._noise(self.rng_minus, self.minus.shape)
+            self.plus *= self.edge
+            self.minus *= self.edge
+            self.output[self.step_number % len(self.output)] = output
+            # Mirror channels are explicitly symmetric-arm midpoint proxies.
+            lm = self.arm_field(left_out, c.left_b_m/2, c.left_c_inv_m/2)
+            rm = self.arm_field(right_out, c.right_b_m/2, c.right_c_inv_m/2)
+            far = np.fft.fftshift(np.fft.fft(output, norm="ortho"))
+            self.last_fields[:] = [lm, rm, left_in, left_out, right_in, right_out, output, far]
+            self.profile_sums += np.abs(self.last_fields)**2
+            ef = self.last_fields[:7]
+            k_ef = np.fft.ifft(np.fft.fft(ef, axis=1)*self.kx, axis=1)
+            ii = np.abs(ef)**2
+            xx = self.x_um*1e-6
+            ek = np.real(ef.conj()*k_ef)
+            self.moment_sums += np.column_stack((ii.sum(axis=1), (ii*xx).sum(axis=1),
+                (ii*xx**2).sum(axis=1), ek.sum(axis=1), (np.abs(k_ef)**2).sum(axis=1),
+                (ek*xx).sum(axis=1)))
+            self.step_number += 1
+            if self.step_number % len(self.output) == 0:
+                self.profiles[:] = self.profile_sums / len(self.output)
+                self.profile_sums.fill(0)
+                self.moments[:] = self.moment_sums
+                self.moment_sums.fill(0)
+                power = np.sum(np.abs(self.output)**2, axis=1)*c.window_width_um/c.nx
+                self.history.append([self.step_number//len(self.output), float(power.sum()*dt)])
+                if len(self.history) > 10_000:
+                    self.history = self.history[-10_000:]
+            if not np.isfinite(self.plus).all() or not np.isfinite(self.minus).all():
+                raise FloatingPointError("Field overflow: reduce coefficients or refine the grid")
+
+    def snapshot(self, include_m2=False, compression_gdd=0.0):
+        c = self.config
+        order = (np.arange(len(self.output)) + self.step_number) % len(self.output)
+        e = self.output[order]
+        power = np.sum(np.abs(e)**2, axis=1)
+        maxp = float(power.max())
+        center = int(np.argmax(power))
+        radius = max(5, min(len(power)//2-1, round(80/c.dt_ps)))
+        local_indices = (center + np.arange(-radius, radius+1)) % len(power)
+        local_time = np.arange(-radius, radius+1)*c.dt_ps
+        spectrum = np.fft.fft(e, axis=0)
+        omega = 2*np.pi*np.fft.fftfreq(len(e), d=c.dt_ps)
+        spec = np.fft.fftshift(np.sum(np.abs(spectrum)**2, axis=1))
+        frequencies = np.fft.fftshift(omega/(2*np.pi))
+        rf = np.abs(np.fft.rfft(power-power.mean()))**2
+        rf_f = np.fft.rfftfreq(len(power), d=c.dt_ps)*1e6
+        autocorrelation = np.fft.ifft(np.abs(np.fft.fft(power))**2).real
+        compressed = np.fft.ifft(spectrum*np.exp(-.5j*compression_gdd*omega[:, None]**2), axis=0)
+        cp = np.sum(np.abs(compressed)**2, axis=1)
+        cc = int(cp.argmax())
+        ci = (cc + np.arange(-radius, radius+1)) % len(cp)
+        width = None
+        if maxp > 1e-24:
+            count = 1
+            for direction in [-1, 1]:
+                k = 1
+                while k < len(power)//2 and power[(center+direction*k)%len(power)] >= .5*maxp:
+                    k += 1
+                count += k-1
+            width = count*c.dt_ps
+        peaks = np.where((power > np.roll(power, 1)) & (power >= np.roll(power, -1))
+                         & (power > .3*maxp))[0] if maxp > 1e-24 else []
+        channels = {}
+        for i, name in enumerate(CHANNELS):
+            spatial = self.profiles[i] if self.step_number >= len(e) else self.profile_sums[i]/max(1, self.step_number)
+            axis = self.x_um
+            unit = "μm"
+            if name == "output_far":
+                axis = np.fft.fftshift(self.kx)/self.kvac*1000
+                unit = "mrad"
+            moments = self.moments if self.step_number >= len(e) else self.moment_sums
+            channels[name] = {"x": axis.tolist(), "y": normalized(spatial), "unit": unit,
+                              "m2": m2_from_moments(moments[min(i, 6)]) if include_m2 else None}
+        m2 = channels["output_near"]["m2"]
+        return {
+            "config": c.to_dict(), "derived": c.derived(), "solver": SOLVER_VERSION,
+            "environment": self.environment, "replay_warning": self.replay_warning,
+            "step": self.step_number, "roundtrip": self.step_number//len(e),
+            "fractional_roundtrip": self.step_number/len(e),
+            "time_ns": self.step_number*c.dt_ps/1000,
+            "metrics": {"peak_power_au": maxp, "fwhm_ps": width,
+                        "peaks_above_30_percent": len(peaks), "m2_output": m2,
+                        "output_energy_au": float(power.sum()*c.dt_ps*c.window_width_um/c.nx)},
+            "train": decimate(np.arange(len(e))*c.dt_ps/1000, power, peak=True),
+            "pulse": {"x": local_time.tolist(), "y": normalized(power[local_indices])},
+            "compressed": {"x": local_time.tolist(), "y": normalized(cp[ci])},
+            "compression_gdd_ps2": compression_gdd,
+            "autocorrelation": {"x": local_time.tolist(), "y": normalized(autocorrelation[(np.arange(-radius, radius+1))%len(e)])},
+            "spectrum": decimate(frequencies, 10*np.log10(np.maximum(spec/max(float(spec.max()), 1e-300), 1e-12))),
+            "rf": decimate(rf_f[:min(len(rf), 600)], 10*np.log10(np.maximum(rf[:600]/max(float(rf.max()), 1e-300), 1e-12)), peak=True),
+            "history": {"x": [p[0] for p in self.history], "y": [p[1] for p in self.history]},
+            "maps": {"plus": (np.abs(self.plus)**2).tolist(),
+                     "minus": (np.abs(self.minus)**2).tolist(), "carriers": self.carriers.tolist()},
+            "axes": {"x_um": self.x_um.tolist(), "z_mm": self.z_mm.tolist()},
+            "channels": channels,
+        }
+
+    def save(self, path):
+        arrays = {name: getattr(self, name) for name in
+                  ["plus", "minus", "carriers", "output", "profiles", "profile_sums", "last_fields", "moment_sums", "moments"]}
+        metadata = {"solver": SOLVER_VERSION, "schema": 1, "config": self.config.to_dict(),
+                    "environment": self.environment,
+                    "step_number": self.step_number, "history": self.history, "rng": {}, "arms": {}}
+        for name in ["initial", "plus", "minus"]:
+            metadata["rng"][name] = getattr(self, "rng_"+name).bit_generator.state
+        for name in ["left", "right"]:
+            arm = getattr(self, name)
+            arrays[name+"_buffer"] = arm.buffer
+            arrays[name+"_history"] = arm.history
+            metadata["arms"][name] = {"index": arm.index, "hindex": arm.hindex}
+        arrays["metadata"] = np.array(json.dumps(metadata))
+        path = Path(path)
+        temp = path.with_suffix(".tmp")
+        with temp.open("wb") as stream:
+            np.savez_compressed(stream, **arrays)
+        temp.replace(path)
+
+    @classmethod
+    def load(cls, path):
+        # Bound expanded archive sizes, never deserialize Python objects/pickle.
+        with zipfile.ZipFile(path) as archive:
+            if sum(i.file_size for i in archive.infolist()) > 900_000_000:
+                raise ValueError("Checkpoint is too large")
+            if len(archive.infolist()) != 14:
+                raise ValueError("Unexpected checkpoint structure")
+        with np.load(path, allow_pickle=False) as data:
+            meta = json.loads(str(data["metadata"]))
+            if meta.get("schema") != 1 or meta.get("solver") != SOLVER_VERSION:
+                raise ValueError("Checkpoint solver version is incompatible")
+            solver = cls(Configuration.from_dict(meta["config"]))
+            if meta.get("environment") != solver.environment:
+                solver.replay_warning = "Checkpoint environment differs; bitwise replay is not guaranteed. Saved: " + json.dumps(meta.get("environment"))
+            for name in ["plus", "minus", "carriers", "output", "profiles", "profile_sums", "last_fields", "moment_sums", "moments"]:
+                value = data[name]
+                expected = getattr(solver, name)
+                if value.shape != expected.shape or value.dtype != expected.dtype or not np.isfinite(value).all():
+                    raise ValueError(f"Invalid checkpoint array: {name}")
+                setattr(solver, name, value.copy())
+            if not isinstance(meta["step_number"], int) or meta["step_number"] < 0:
+                raise ValueError("Invalid checkpoint time")
+            solver.step_number = meta["step_number"]
+            history = np.asarray(meta["history"], dtype=float)
+            if history.size and (history.ndim != 2 or history.shape[1] != 2 or not np.isfinite(history).all()):
+                raise ValueError("Invalid checkpoint history")
+            solver.history = history.tolist()
+            for name in ["initial", "plus", "minus"]:
+                getattr(solver, "rng_"+name).bit_generator.state = meta["rng"][name]
+            for name in ["left", "right"]:
+                arm = getattr(solver, name)
+                for suffix in ["buffer", "history"]:
+                    value = data[name+"_"+suffix]
+                    if value.shape != getattr(arm, suffix).shape or value.dtype != complex or not np.isfinite(value).all():
+                        raise ValueError("Invalid arm buffer")
+                    setattr(arm, suffix, value.copy())
+                for key, bound in [("index", len(arm.buffer)), ("hindex", len(arm.history))]:
+                    index = meta["arms"][name][key]
+                    if not isinstance(index, int) or not 0 <= index < bound:
+                        raise ValueError("Invalid arm index")
+                    setattr(arm, key, index)
+            return solver
