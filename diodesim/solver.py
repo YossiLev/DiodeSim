@@ -13,7 +13,7 @@ import numpy as np
 
 from .config import Configuration
 
-SOLVER_VERSION = "traveling-wave-normalized-2"
+SOLVER_VERSION = "traveling-wave-normalized-3"
 CHANNELS = ["left_mirror", "right_mirror", "left_in", "left_out", "right_in",
             "right_out", "output_near", "output_far"]
 
@@ -75,17 +75,41 @@ class DelayArm:
         self.index = 0
         self.hindex = 0
         self.transfer = transfer
+        # Look ahead only into already stored, causally available delayed data.
+        # No new input can reach the return plane within this block.
+        self.block_size = min(1024, len(self.buffer))
+        self.cache = np.zeros((self.block_size, nx), dtype=complex)
+        self.cache_index = self.block_size
+        self.fft_size = 1 << (len(self.kernel)-1+self.block_size-1).bit_length()
+        self.kernel_fft = np.fft.fft(self.kernel, n=self.fft_size)[:, None]
+
+    def _refill(self):
+        """Overlap-save linear convolution, with no periodic block boundary seam."""
+        length = len(self.kernel)
+        future = self.buffer[(self.index+np.arange(self.block_size)) % len(self.buffer)]
+        if length > 1:
+            past = self.history[(self.hindex-np.arange(length-1, 0, -1)) % length]
+            inputs = np.concatenate((past, future), axis=0)
+            spectrum = np.fft.fft(inputs, n=self.fft_size, axis=0)
+            filtered = np.fft.ifft(spectrum*self.kernel_fft, axis=0)
+            valid = filtered[length-1:length-1+self.block_size]
+        else:
+            valid = future*self.kernel[0]
+        # The fixed transverse linear transform commutes with temporal filtering.
+        self.cache[:] = np.fft.ifft(np.fft.fft(valid, axis=1)*self.transfer, axis=1)
+        self.cache_index = 0
 
     def step(self, incoming):
-        delayed = self.buffer[self.index].copy()
+        if self.cache_index == self.block_size:
+            self._refill()
+        if len(self.kernel) > 1:
+            self.history[self.hindex] = self.buffer[self.index]
+            self.hindex = (self.hindex+1) % len(self.kernel)
         self.buffer[self.index] = incoming
         self.index = (self.index + 1) % len(self.buffer)
-        if len(self.kernel) > 1:
-            self.history[self.hindex] = delayed
-            order = (self.hindex - np.arange(len(self.kernel))) % len(self.kernel)
-            delayed = np.sum(self.history[order] * self.kernel[:, None], axis=0)
-            self.hindex = (self.hindex + 1) % len(self.kernel)
-        return np.fft.ifft(np.fft.fft(delayed) * self.transfer)
+        result = self.cache[self.cache_index].copy()
+        self.cache_index += 1
+        return result
 
 
 class TravelingWaveSolver:
@@ -132,6 +156,8 @@ class TravelingWaveSolver:
         self.moments = np.zeros((7, 6))
         self.last_fields = np.zeros((len(CHANNELS), c.nx), dtype=complex)
         self.history = []
+        self.output_power = np.zeros(c.roundtrip_steps)
+        self._analysis_cache = None
 
     @property
     def pump(self):
@@ -203,6 +229,7 @@ class TravelingWaveSolver:
             self.plus *= self.edge
             self.minus *= self.edge
             self.output[self.step_number % len(self.output)] = output
+            self.output_power[self.step_number % len(self.output)] = np.sum(np.abs(output)**2)
             # Mirror channels are explicitly symmetric-arm midpoint proxies.
             lm = self.arm_field(left_out, c.left_b_m/2, c.left_c_inv_m/2)
             rm = self.arm_field(right_out, c.right_b_m/2, c.right_c_inv_m/2)
@@ -223,34 +250,49 @@ class TravelingWaveSolver:
                 self.profile_sums.fill(0)
                 self.moments[:] = self.moment_sums
                 self.moment_sums.fill(0)
-                power = np.sum(np.abs(self.output)**2, axis=1)*c.window_width_um/c.nx
+                power = self.output_power*c.window_width_um/c.nx
                 self.history.append([self.step_number//len(self.output), float(power.sum()*dt)])
                 if len(self.history) > 10_000:
                     self.history = self.history[-10_000:]
             if not np.isfinite(self.plus).all() or not np.isfinite(self.minus).all():
                 raise FloatingPointError("Field overflow: reduce coefficients or refine the grid")
 
-    def snapshot(self, include_m2=False, compression_gdd=0.0):
+    def snapshot(self, include_m2=False, compression_gdd=0.0, *, diagnostics=True):
+        """Live previews omit temporal FFTs; full analysis runs on pause/request.
+
+        Diagnostic arrays are cached with their own step/GDD provenance. Live
+        previews explicitly mark them as deferred instead of relabeling old data.
+        """
         c = self.config
         order = (np.arange(len(self.output)) + self.step_number) % len(self.output)
-        e = self.output[order]
-        power = np.sum(np.abs(e)**2, axis=1)
+        power = self.output_power[order]
         maxp = float(power.max())
         center = int(np.argmax(power))
         radius = max(5, min(len(power)//2-1, round(80/c.dt_ps)))
         local_indices = (center + np.arange(-radius, radius+1)) % len(power)
         local_time = np.arange(-radius, radius+1)*c.dt_ps
-        spectrum = np.fft.fft(e, axis=0)
-        omega = 2*np.pi*np.fft.fftfreq(len(e), d=c.dt_ps)
-        spec = np.fft.fftshift(np.sum(np.abs(spectrum)**2, axis=1))
-        frequencies = np.fft.fftshift(omega/(2*np.pi))
-        rf = np.abs(np.fft.rfft(power-power.mean()))**2
-        rf_f = np.fft.rfftfreq(len(power), d=c.dt_ps)*1e6
-        autocorrelation = np.fft.ifft(np.abs(np.fft.fft(power))**2).real
-        compressed = np.fft.ifft(spectrum*np.exp(-.5j*compression_gdd*omega[:, None]**2), axis=0)
-        cp = np.sum(np.abs(compressed)**2, axis=1)
-        cc = int(cp.argmax())
-        ci = (cc + np.arange(-radius, radius+1)) % len(cp)
+        key = self.step_number, compression_gdd
+        if diagnostics and (self._analysis_cache is None or self._analysis_cache[0] != key):
+            e = self.output[order]
+            spectrum = np.fft.fft(e, axis=0)
+            omega = 2*np.pi*np.fft.fftfreq(len(e), d=c.dt_ps)
+            spec = np.fft.fftshift(np.sum(np.abs(spectrum)**2, axis=1))
+            frequencies = np.fft.fftshift(omega/(2*np.pi))
+            rf = np.abs(np.fft.rfft(power-power.mean()))**2
+            rf_f = np.fft.rfftfreq(len(power), d=c.dt_ps)*1e6
+            autocorrelation = np.fft.ifft(np.abs(np.fft.fft(power))**2).real
+            compressed = np.fft.ifft(spectrum*np.exp(-.5j*compression_gdd*omega[:, None]**2), axis=0)
+            cp = np.sum(np.abs(compressed)**2, axis=1)
+            cc = int(cp.argmax())
+            ci = (cc + np.arange(-radius, radius+1)) % len(cp)
+            self._analysis_cache = key, {
+                "compressed": {"x": local_time.tolist(), "y": normalized(cp[ci])},
+                "autocorrelation": {"x": local_time.tolist(), "y": normalized(autocorrelation[(np.arange(-radius, radius+1))%len(e)])},
+                "spectrum": decimate(frequencies, 10*np.log10(np.maximum(spec/max(float(spec.max()), 1e-300), 1e-12))),
+                "rf": decimate(rf_f[:min(len(rf), 600)], 10*np.log10(np.maximum(rf[:600]/max(float(rf.max()), 1e-300), 1e-12)), peak=True),
+            }
+        empty = {name: {"x": [], "y": []} for name in ("compressed", "autocorrelation", "spectrum", "rf")}
+        analysis_key, analysis_data = self._analysis_cache or ((None, None), empty)
         width = None
         if maxp > 1e-24:
             count = 1
@@ -264,43 +306,51 @@ class TravelingWaveSolver:
                          & (power > .3*maxp))[0] if maxp > 1e-24 else []
         channels = {}
         for i, name in enumerate(CHANNELS):
-            spatial = self.profiles[i] if self.step_number >= len(e) else self.profile_sums[i]/max(1, self.step_number)
+            spatial = self.profiles[i] if self.step_number >= len(power) else self.profile_sums[i]/max(1, self.step_number)
             axis = self.x_um
             unit = "μm"
             if name == "output_far":
                 axis = np.fft.fftshift(self.kx)/self.kvac*1000
                 unit = "mrad"
-            moments = self.moments if self.step_number >= len(e) else self.moment_sums
+            moments = self.moments if self.step_number >= len(power) else self.moment_sums
             channels[name] = {"x": axis.tolist(), "y": normalized(spatial), "unit": unit,
                               "m2": m2_from_moments(moments[min(i, 6)]) if include_m2 else None}
         m2 = channels["output_near"]["m2"]
+        # Preview downsampling affects transport/display only; solver arrays and
+        # paused/exported snapshots always retain the full numerical resolution.
+        iz = np.arange(c.nz) if diagnostics else np.unique(np.linspace(0, c.nz-1, min(c.nz, 160), dtype=int))
+        ix = np.arange(c.nx) if diagnostics else np.unique(np.linspace(0, c.nx-1, min(c.nx, 128), dtype=int))
+        selection = np.ix_(iz, ix)
         return {
             "config": c.to_dict(), "derived": c.derived(), "solver": SOLVER_VERSION,
             "environment": self.environment, "replay_warning": self.replay_warning,
-            "step": self.step_number, "roundtrip": self.step_number//len(e),
-            "fractional_roundtrip": self.step_number/len(e),
+            "step": self.step_number, "roundtrip": self.step_number//len(power),
+            "fractional_roundtrip": self.step_number/len(power),
             "time_ns": self.step_number*c.dt_ps/1000,
             "metrics": {"peak_power_au": maxp, "fwhm_ps": width,
                         "peaks_above_30_percent": len(peaks), "m2_output": m2,
                         "output_energy_au": float(power.sum()*c.dt_ps*c.window_width_um/c.nx)},
-            "train": decimate(np.arange(len(e))*c.dt_ps/1000, power, peak=True),
+            "train": decimate(np.arange(len(power))*c.dt_ps/1000, power, peak=True),
             "pulse": {"x": local_time.tolist(), "y": normalized(power[local_indices])},
-            "compressed": {"x": local_time.tolist(), "y": normalized(cp[ci])},
-            "compression_gdd_ps2": compression_gdd,
-            "autocorrelation": {"x": local_time.tolist(), "y": normalized(autocorrelation[(np.arange(-radius, radius+1))%len(e)])},
-            "spectrum": decimate(frequencies, 10*np.log10(np.maximum(spec/max(float(spec.max()), 1e-300), 1e-12))),
-            "rf": decimate(rf_f[:min(len(rf), 600)], 10*np.log10(np.maximum(rf[:600]/max(float(rf.max()), 1e-300), 1e-12)), peak=True),
+            **analysis_data,
+            "compression_gdd_ps2": analysis_key[1],
+            "analysis": {"step": analysis_key[0],
+                         "roundtrip": analysis_key[0]/len(power) if analysis_key[0] is not None else None,
+                         "deferred": not diagnostics,
+                         "current": analysis_key == key,
+                         "requested_compression_gdd_ps2": compression_gdd},
+            "preview": not diagnostics,
             "history": {"x": [p[0] for p in self.history], "y": [p[1] for p in self.history]},
-            "maps": {"plus": (np.abs(self.plus)**2).tolist(),
-                     "minus": (np.abs(self.minus)**2).tolist(), "carriers": self.carriers.tolist()},
-            "axes": {"x_um": self.x_um.tolist(), "z_mm": self.z_mm.tolist()},
+            "maps": {"plus": (np.abs(self.plus[selection])**2).tolist(),
+                     "minus": (np.abs(self.minus[selection])**2).tolist(), "carriers": self.carriers[selection].tolist()},
+            "axes": {"x_um": self.x_um[ix].tolist(), "z_mm": self.z_mm[iz].tolist()},
             "channels": channels,
         }
 
     def save(self, path):
         arrays = {name: getattr(self, name) for name in
-                  ["plus", "minus", "carriers", "output", "profiles", "profile_sums", "last_fields", "moment_sums", "moments"]}
-        metadata = {"solver": SOLVER_VERSION, "schema": 1, "config": self.config.to_dict(),
+                  ["plus", "minus", "carriers", "output", "output_power", "profiles", "profile_sums", "last_fields", "moment_sums", "moments"]}
+        metadata = {"solver": SOLVER_VERSION, "schema": 2, "config": self.config.to_dict(),
                     "environment": self.environment,
                     "step_number": self.step_number, "history": self.history, "rng": {}, "arms": {}}
         for name in ["initial", "plus", "minus"]:
@@ -309,7 +359,9 @@ class TravelingWaveSolver:
             arm = getattr(self, name)
             arrays[name+"_buffer"] = arm.buffer
             arrays[name+"_history"] = arm.history
-            metadata["arms"][name] = {"index": arm.index, "hindex": arm.hindex}
+            arrays[name+"_cache"] = arm.cache
+            metadata["arms"][name] = {"index": arm.index, "hindex": arm.hindex,
+                                      "cache_index": arm.cache_index}
         arrays["metadata"] = np.array(json.dumps(metadata))
         path = Path(path)
         temp = path.with_suffix(".tmp")
@@ -323,21 +375,27 @@ class TravelingWaveSolver:
         with zipfile.ZipFile(path) as archive:
             if sum(i.file_size for i in archive.infolist()) > 900_000_000:
                 raise ValueError("Checkpoint is too large")
-            if len(archive.infolist()) != 14:
+            if len(archive.infolist()) not in (14, 17):
                 raise ValueError("Unexpected checkpoint structure")
         with np.load(path, allow_pickle=False) as data:
             meta = json.loads(str(data["metadata"]))
-            if meta.get("schema") != 1 or meta.get("solver") != SOLVER_VERSION:
+            legacy = meta.get("schema") == 1 and meta.get("solver") == "traveling-wave-normalized-2"
+            if not legacy and (meta.get("schema") != 2 or meta.get("solver") != SOLVER_VERSION):
                 raise ValueError("Checkpoint solver version is incompatible")
             solver = cls(Configuration.from_dict(meta["config"]))
             if meta.get("environment") != solver.environment:
                 solver.replay_warning = "Checkpoint environment differs; bitwise replay is not guaranteed. Saved: " + json.dumps(meta.get("environment"))
-            for name in ["plus", "minus", "carriers", "output", "profiles", "profile_sums", "last_fields", "moment_sums", "moments"]:
+            if legacy:
+                solver.replay_warning = (solver.replay_warning or "") + " Imported version-2 checkpoint. FFT filtering changes floating-point evaluation order; continuation is not bitwise-identical to the old solver."
+            names = ["plus", "minus", "carriers", "output", "profiles", "profile_sums", "last_fields", "moment_sums", "moments"]
+            for name in names + ([] if legacy else ["output_power"]):
                 value = data[name]
                 expected = getattr(solver, name)
                 if value.shape != expected.shape or value.dtype != expected.dtype or not np.isfinite(value).all():
                     raise ValueError(f"Invalid checkpoint array: {name}")
                 setattr(solver, name, value.copy())
+            if legacy:
+                solver.output_power[:] = np.sum(np.abs(solver.output)**2, axis=1)
             if not isinstance(meta["step_number"], int) or meta["step_number"] < 0:
                 raise ValueError("Invalid checkpoint time")
             solver.step_number = meta["step_number"]
@@ -359,4 +417,13 @@ class TravelingWaveSolver:
                     if not isinstance(index, int) or not 0 <= index < bound:
                         raise ValueError("Invalid arm index")
                     setattr(arm, key, index)
+                if not legacy:
+                    cache = data[name+"_cache"]
+                    if cache.shape != arm.cache.shape or cache.dtype != complex or not np.isfinite(cache).all():
+                        raise ValueError("Invalid arm filter cache")
+                    index = meta["arms"][name]["cache_index"]
+                    if not isinstance(index, int) or not 0 <= index <= arm.block_size:
+                        raise ValueError("Invalid arm cache index")
+                    arm.cache[:] = cache
+                    arm.cache_index = index
             return solver

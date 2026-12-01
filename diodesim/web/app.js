@@ -119,6 +119,15 @@ function render(){
   $("progress").value=state.status==="running"?s.fractional_roundtrip/Math.max(state.target_roundtrip,1):(s.step>0?1:0);
   for(const id of ["new-run","continue","checkpoint","load-checkpoint","import-checkpoint"] )$(id).disabled=state.status==="running"||busy;
   $("pause").disabled=state.status!=="running"||busy;
+  $("analyze").disabled=state.status==="running"||busy;
+  $("export-traces").disabled=state.status==="running"||busy;
+  const analysis=s.analysis;
+  $("diagnostics-status").textContent=analysis?.deferred
+    ? `Running with lightweight previews. Spectra, autocorrelation and compression ${analysis.step==null?"have not been computed":`are from RT ${fmt(analysis.roundtrip,3)}`}. They refresh automatically when the run pauses.`
+    : `Full temporal diagnostics computed at RT ${fmt(analysis?.roundtrip ?? s.fractional_roundtrip,3)}. Repeated views reuse the cached analysis.`;
+  $("map-status").textContent=s.preview
+    ? "Live spatial preview (at most 160 × 128 display samples). The numerical grid is unchanged. Pause to inspect full-resolution maps."
+    : "Full-resolution spatial state. These maps use the numerical grid; no preview downsampling is applied.";
   $("metric-rt").textContent=s.roundtrip;$("metric-energy").textContent=fmt(m.output_energy_au);$("metric-width").textContent=fmt(m.fwhm_ps,2);$("metric-peaks").textContent=m.peaks_above_30_percent;
   $("model-notice").textContent=`Uncalibrated numerical prototype. Δt ${fmt(d.dt_ps,4)} ps; ${c.nz} × ${c.nx} diode cells. ${d.dt_ps>.1?"Coarse grid: unsuitable for resolving a 1 ps pulse accurately. ":"Resolution still requires convergence checks. "}No coherent carrier grating, material-polarization dynamics, or carrier diffusion yet. Powers and saturation scales are normalized.`;
   $("model-notice").classList.toggle("warning",d.dt_ps>.1);

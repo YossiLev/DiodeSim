@@ -91,8 +91,14 @@ def test_api_rejects_invalid_config_without_replacing_state(service):
 def test_manual_pause_stops_at_roundtrip_boundary(service):
     service("/api/reset", {"config": Configuration.from_dict({"nx": 16, "nz": 20}).to_dict()})
     service("/api/advance", {"roundtrips": 100})
+    live = service("/api/state")
+    assert live["status"] == "running"
+    assert live["snapshot"]["analysis"]["deferred"]
+    assert live["snapshot"]["preview"]
     service("/api/pause", {})
     state = wait_for(service, "/api/state", lambda s: s["status"] == "paused")
     snap = state["snapshot"]
     assert snap["step"] % snap["derived"]["roundtrip_steps"] == 0
     assert snap["roundtrip"] < 100
+    assert snap["analysis"]["current"]
+    assert not snap["analysis"]["deferred"]

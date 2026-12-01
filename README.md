@@ -62,7 +62,9 @@ Saving a checkpoint additionally records fields, material variables, delay and
 dispersion histories, accumulated diagnostic moments, integration step, and all
 random-generator states. Exact replay is tested on the same backend and numerical
 environment; bitwise equivalence across different NumPy/FFT versions or future
-CPU/GPU backends is not promised. Incompatible solver checkpoint versions are rejected.
+CPU/GPU backends is not promised. Version-2 checkpoints can be imported into the
+optimized version-3 solver, with a roundoff/replay warning. Other incompatible
+solver checkpoint versions are rejected.
 
 Setup edits are a **draft** and do not silently modify an existing run. Diode
 orientation can be reversed before starting a new run. Physical left/right facet
@@ -88,6 +90,17 @@ the output angular spectrum are computed separately. Accurate laboratory camera
 planes require the actual optical prescription.
 
 ## Numerical model and limits
+
+During a run, the worker sends lightweight previews about every two seconds.
+Heavy temporal diagnostics (spectra, autocorrelation, external compression) refresh
+when paused and are then cached. The Diagnostics view identifies the round trip
+of its cached analysis. Running maps are downsampled for display only; paused maps,
+checkpoints and the numerical grid keep full resolution.
+
+External-arm dispersion uses buffered overlap-save FFT convolution, without adding
+physical delay. Pending filter blocks are included in checkpoints. No extra Python
+dependency is needed for these optimizations. After updating, restart the server
+and reload the browser; save a checkpoint first to retain an existing run.
 
 See [MODEL.md](MODEL.md) for equations, units, approximations, and missing physics.
 Material coefficients are editable **provisional assumptions**, not fits to the

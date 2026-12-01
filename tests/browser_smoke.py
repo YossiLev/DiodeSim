@@ -4,6 +4,7 @@ Start the app and Chrome with --remote-debugging-port=9222, then run this file.
 This is intentionally separate from the dependency-light pytest suite.
 """
 import base64
+import argparse
 import json
 from pathlib import Path
 import time
@@ -13,12 +14,18 @@ import websocket
 
 
 def main():
-    tabs = json.load(urllib.request.urlopen("http://127.0.0.1:9222/json"))
-    page = next((t for t in tabs if t["type"] == "page" and "8765" in t["url"]), None)
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--cdp-port", type=int, default=9222)
+    args = parser.parse_args()
+    debugger = f"http://127.0.0.1:{args.cdp_port}"
+    address = f"http://127.0.0.1:{args.port}"
+    tabs = json.load(urllib.request.urlopen(debugger+"/json"))
+    page = next((t for t in tabs if t["type"] == "page" and t["url"].startswith(address)), None)
     if page is None:
-        request = urllib.request.Request("http://127.0.0.1:9222/json/new?http://127.0.0.1:8765", method="PUT")
+        request = urllib.request.Request(debugger+"/json/new?"+address, method="PUT")
         page = json.load(urllib.request.urlopen(request))
-    ws = websocket.create_connection(page["webSocketDebuggerUrl"], origin="http://localhost:9222", timeout=20)
+    ws = websocket.create_connection(page["webSocketDebuggerUrl"], origin=f"http://localhost:{args.cdp_port}", timeout=20)
     serial = 0
     errors = []
 

@@ -309,3 +309,66 @@ Implementation verification: **24 pytest tests passed**, JavaScript syntax and c
 ### Orientation control discoverability
 
 The user could not find the orientation selector under Experiment setup → Device & cavity. Added a synchronized **Absorber side · next new run** selector directly above the overview cavity diagram. It edits the same draft as Setup. A pending-change hint explains that Start new run applies the orientation and resets state; Continue and the diagram preserve/show the existing run. Both left/grating-arm and right/output-arm options are available. JavaScript syntax and placement/options were checked. No user-run server process was restarted or modified by this UI edit; reload the browser to load the updated assets.
+
+## Performance revision — fine-grid diagnostics and dispersion
+
+The user ran nz=1,200 (approximately 95,615 samples per round trip at 215 MHz)
+and found it extremely slow. Profiling identified billions of local cell updates
+per round trip, repeated full temporal FFT diagnostics, and direct long-FIR
+dispersion convolution. The user explicitly requested removal of heavy running
+diagnostics and optimization of dispersion; **no compiled diode update or GPU
+backend was added in this revision**.
+
+Implemented:
+
+- Solver version is now `traveling-wave-normalized-3`.
+- Live snapshots run no temporal FFT/compression/autocorrelation. Output power is
+  maintained incrementally. Updates are spaced two seconds after snapshot creation,
+  with additional lightweight control-command responses.
+- Full analysis runs when paused, with a cache keyed by integration step and
+  external compressor GDD. Live frames retain the previous analysis with its own
+  original step/GDD metadata; the Diagnostics view explicitly labels it deferred.
+  Analysis/export controls requiring full results are disabled during a run.
+- Live spatial transport is capped at 160 z × 128 x display samples. Physical fields,
+  timestep and numerical grid are unchanged; paused snapshots and checkpoints retain
+  full resolution. The diode view explicitly distinguishes previews from full maps.
+- Arm FIR evaluation uses overlap-save FFT blocks of up to 1,024 samples. Blocks
+  only look ahead into the already-known pure-delay buffer; block size is limited
+  by that buffer, preserving causality with no added propagation delay. Temporal
+  filtering and the fixed transverse linear transform are batched together.
+- New checkpoint schema 2 stores partially consumed filter-output caches and cache
+  indices, plus incremental output power. Same-version checkpoint replay is bitwise
+  exact in tested environment, including crossings of FFT block boundaries.
+- Existing solver-version-2/schema-1 checkpoints are imported using their original
+  fields/carriers/delay histories and an explicit warning about changed floating-point
+  summation order. The model parameters, FIR coefficients and physical delays are
+  not changed by this optimization. Other incompatible solver versions remain rejected.
+- README and MODEL document operation, analysis timestamps, FFT causality and migration.
+
+Validation: **31 numerical/API tests passed** (27 numerical/persistence/performance-path
+tests plus 4 API tests), JavaScript syntax/compilation checks passed, and the real-browser
+workflow passed on an isolated port-8767 server. New regressions compare optimized arms
+against the original direct-FIR oracle for 1/9/129/3,103 taps, nonlinear feedback,
+wrapped history/delay buffers and multiple block boundaries; assert that lightweight
+and cached analysis paths call no temporal FFTs; test legacy import and exact new
+checkpoint continuation; and verify deferred running/full paused API frames.
+
+Short timings on this machine with system Python/NumPy, nz=1,200 and nx=32:
+
+- 256 stepping samples: 1.93 s before, 1.48 s after (~23% less time).
+- One live snapshot: 0.566 s before, 0.0033 s after; a new full analysis still costs
+  about 0.55 s, and a cached full snapshot about 0.007 s.
+- 512 stepping samples under the old/new running update policies: 6.83 s before
+  (7 full updates), 2.76 s after (1 lightweight update), approximately 2.5× speedup.
+
+These are short benchmarks, not completed-round-trip or steady-state run timings.
+Fine-grid diode updates remain the main next acceleration target. NVIDIA device
+access was checked separately: a GTX 1080 with 8 GiB is present outside the sandbox,
+but no GPU speedup is claimed or implemented.
+
+The user's server/process and saved runs were not stopped or changed. To use the
+new code, save a checkpoint if needed, restart the server, and reload the browser.
+No extra packages or reinstall are required for an editable installation. Isolated
+test artifacts remain in temporary directories; no test runs were added to project
+storage. The browser smoke helper now accepts --port and --cdp-port so future checks
+can avoid interfering with the user's server and browser.

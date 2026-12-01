@@ -1,6 +1,6 @@
 # Provisional numerical backend
 
-Solver identifier: `traveling-wave-normalized-2`. This documents exactly what is
+Solver identifier: `traveling-wave-normalized-3`. This documents exactly what is
 implemented so early numerical outputs are not confused with experimental predictions.
 
 ## State and sampling
@@ -65,10 +65,37 @@ H(ω)=exp[−ω²/(2σ²) − i GDD ω²/2]. Its discrete impulse is centered an
 causal FIR. Filter length covers an estimated ±6 characteristic impulse widths
 (minimum 65 taps, maximum 8,193); its center delay is subtracted from pure storage
 delay so the arm delay budget stays consistent. Finite support, sampled bandwidth,
-and the lumped treatment require convergence checks. This first implementation
-performs direct FIR convolution rather than optimized overlap-save FFT blocks.
+and the lumped treatment require convergence checks.
+
+The FIR is evaluated by overlap-save FFT convolution in blocks of at most 1,024
+samples. A block looks ahead only into values already stored in the pure-delay
+buffer, and its size never exceeds that buffer. The valid convolution outputs
+therefore require no unknown future input and add no physical delay. The preceding
+L−1 delayed samples form the overlap; the contaminated circular-convolution prefix
+is discarded. The fixed transverse B transform is batched over the same block.
+Tests compare against the original direct FIR with complex kernels, feedback,
+wrapped rings and block boundaries, including the 3,103-tap fine-grid filter.
+
+Version-3 checkpoints store pending block outputs and their read indices, as well
+as raw delay/filter histories, so a resumed block is bitwise reproducible in the
+same environment. Version-2 checkpoints are imported with empty block caches and
+an explicit warning: FFT summation changes floating-point order relative to the
+old direct filter, though the implemented linear operator and delay are preserved.
 
 ## Diagnostics
+
+Running updates use lightweight snapshots at most once every two seconds (plus
+control-command updates). Output power is maintained incrementally; no temporal
+FFT, autocorrelation or compression is recomputed in this path. Spatial preview
+maps have at most 160 × 128 display samples, with matching coordinate arrays;
+the solver grid and all propagated fields stay at the requested resolution.
+
+Full spectra, RF, autocorrelation and compression are evaluated when paused or
+explicitly requested while paused, and cached by integration step and compressor
+GDD. Running snapshots retain the previous analysis with its original step/GDD and
+are labeled deferred in both the API and client. Full-resolution maps return when
+paused. Checkpoint/export snapshots use full analysis. Cheap spatial profiles and
+second-moment accumulators continue to be collected without temporal FFT analysis.
 
 - Full-window output trace, strongest-feature FWHM, local maxima over 30% of peak.
 - Optical spectrum from the complex output field, summed incoherently over x.

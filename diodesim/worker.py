@@ -5,7 +5,6 @@ import multiprocessing as mp
 from pathlib import Path
 import queue
 import signal
-import signal
 import threading
 import time
 import uuid
@@ -30,16 +29,18 @@ def _write_checkpoint(solver, directory, label):
 
 def run_worker(commands, events, config, directory):
     signal.signal(signal.SIGINT, signal.SIG_IGN)
-    signal.signal(signal.SIGINT, signal.SIG_IGN)
     solver = TravelingWaveSolver(Configuration.from_dict(config))
     status, target = "paused", 0
     m2, compression = False, 0.0
     last_publish = 0.0
 
     def publish():
+        nonlocal last_publish
         events.put({"kind": "state", "status": status,
                     "target_roundtrip": target/solver.config.roundtrip_steps,
-                    "snapshot": solver.snapshot(m2, compression)})
+                    "snapshot": solver.snapshot(m2, compression, diagnostics=status != "running")})
+        # Count the interval after snapshot creation, not before its cost.
+        last_publish = time.monotonic()
 
     publish()
     while True:
@@ -104,16 +105,14 @@ def run_worker(commands, events, config, directory):
                 if solver.step_number >= target:
                     status = "paused"
                 now = time.monotonic()
-                if now-last_publish > .7 or status == "paused":
+                if now-last_publish > 2.0 or status == "paused":
                     publish()
-                    last_publish = now
             except Exception as exc:
                 status = "error"
                 events.put({"kind": "failure", "error": str(exc)})
 
 
 def sweep_worker(commands, events, plan, directory):
-    signal.signal(signal.SIGINT, signal.SIG_IGN)
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     import numpy as np
     completed = []
