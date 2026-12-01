@@ -42,6 +42,73 @@ def run_worker(commands, events, config, directory):
         # Count the interval after snapshot creation, not before its cost.
         last_publish = time.monotonic()
 
+    def handle(message):
+        nonlocal solver, status, target, m2, compression
+        ident, action, payload = message
+        try:
+            result = {}
+            if action == "shutdown":
+                return
+            elif action == "advance":
+                if status == "running":
+                    raise ValueError("Pause before changing the run increment")
+                amount = payload["roundtrips"]
+                if isinstance(amount, bool) or not isinstance(amount, int) or not 1 <= amount <= 10000:
+                    raise ValueError("Round-trip increment must be an integer from 1 to 10,000")
+                target = solver.step_number + amount*solver.config.roundtrip_steps
+                status = "running"
+            elif action == "pause":
+                if status == "running":
+                    n = solver.config.roundtrip_steps
+                    target = math.ceil(solver.step_number/n)*n
+                    if solver.step_number == target:
+                        status = "paused"
+            elif action in ("reset", "load", "import"):
+                if status == "running":
+                    raise ValueError("Pause the run before replacing its state")
+                if action == "reset":
+                    replacement = TravelingWaveSolver(Configuration.from_dict(payload["config"]))
+                else:
+                    replacement = TravelingWaveSolver.load(payload["path"])
+                solver = replacement
+                target, status = solver.step_number, "paused"
+                if action == "import":
+                    result = _write_checkpoint(solver, directory, "Imported checkpoint")
+            elif action == "checkpoint":
+                if status == "running":
+                    raise ValueError("Pause before saving a checkpoint")
+                result = _write_checkpoint(solver, directory, payload.get("label", "Saved run"))
+            elif action == "analyze":
+                new_m2 = payload.get("m2", False)
+                new_compression = float(payload.get("compression_gdd_ps2", 0))
+                if not isinstance(new_m2, bool):
+                    raise ValueError("m2 must be a boolean")
+                if not math.isfinite(new_compression) or abs(new_compression) > 1e5:
+                    raise ValueError("Compressor GDD must be finite and between −100,000 and 100,000 ps²")
+                m2, compression = new_m2, new_compression
+            elif action != "inspect":
+                raise ValueError("Unknown worker command")
+            publish()
+            events.put({"kind": "reply", "id": ident, "ok": True, "result": result})
+        except Exception as exc:
+            events.put({"kind": "reply", "id": ident, "ok": False, "error": str(exc)})
+
+    def progress():
+        # Called from C at safe completed-step boundaries; arrays and indices
+        # are synchronized before inspection or command acknowledgement.
+        if solver.step_number % solver.config.roundtrip_steps == 0:
+            return
+        try:
+            message = commands.get_nowait()
+        except queue.Empty:
+            message = None
+        if message and message[1] == "shutdown":
+            raise SystemExit
+        if message:
+            handle(message)
+        if time.monotonic()-last_publish > 2.0:
+            publish()
+
     publish()
     while True:
         try:
@@ -49,59 +116,17 @@ def run_worker(commands, events, config, directory):
         except queue.Empty:
             message = None
         if message:
-            ident, action, payload = message
-            try:
-                result = {}
-                if action == "shutdown":
-                    return
-                elif action == "advance":
-                    if status == "running":
-                        raise ValueError("Pause before changing the run increment")
-                    amount = payload["roundtrips"]
-                    if isinstance(amount, bool) or not isinstance(amount, int) or not 1 <= amount <= 10000:
-                        raise ValueError("Round-trip increment must be an integer from 1 to 10,000")
-                    target = solver.step_number + amount*solver.config.roundtrip_steps
-                    status = "running"
-                elif action == "pause":
-                    if status == "running":
-                        n = solver.config.roundtrip_steps
-                        target = math.ceil(solver.step_number/n)*n
-                        if solver.step_number == target:
-                            status = "paused"
-                elif action in ("reset", "load", "import"):
-                    if status == "running":
-                        raise ValueError("Pause the run before replacing its state")
-                    if action == "reset":
-                        replacement = TravelingWaveSolver(Configuration.from_dict(payload["config"]))
-                    else:
-                        replacement = TravelingWaveSolver.load(payload["path"])
-                    solver = replacement
-                    target, status = solver.step_number, "paused"
-                    if action == "import":
-                        result = _write_checkpoint(solver, directory, "Imported checkpoint")
-                elif action == "checkpoint":
-                    if status == "running":
-                        raise ValueError("Pause before saving a checkpoint")
-                    result = _write_checkpoint(solver, directory, payload.get("label", "Saved run"))
-                elif action == "analyze":
-                    new_m2 = payload.get("m2", False)
-                    new_compression = float(payload.get("compression_gdd_ps2", 0))
-                    if not isinstance(new_m2, bool):
-                        raise ValueError("m2 must be a boolean")
-                    if not math.isfinite(new_compression) or abs(new_compression) > 1e5:
-                        raise ValueError("Compressor GDD must be finite and between −100,000 and 100,000 ps²")
-                    m2, compression = new_m2, new_compression
-                elif action != "inspect":
-                    raise ValueError("Unknown worker command")
-                publish()
-                events.put({"kind": "reply", "id": ident, "ok": True, "result": result})
-            except Exception as exc:
-                events.put({"kind": "reply", "id": ident, "ok": False, "error": str(exc)})
+            if message[1] == "shutdown":
+                return
+            handle(message)
         if status == "running":
             try:
                 # Never overshoot a round-trip boundary or requested stop.
                 boundary = solver.config.roundtrip_steps - solver.step_number % solver.config.roundtrip_steps
-                solver.advance(min(64, target-solver.step_number, boundary))
+                if solver._native is not None and boundary == solver.config.roundtrip_steps:
+                    solver.advance_roundtrips(n_roundtrips=1, progress=progress)
+                else:
+                    solver.advance(min(64, target-solver.step_number, boundary))
                 if solver.step_number >= target:
                     status = "paused"
                 now = time.monotonic()

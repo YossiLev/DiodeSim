@@ -372,3 +372,62 @@ No extra packages or reinstall are required for an editable installation. Isolat
 test artifacts remain in temporary directories; no test runs were added to project
 storage. The browser smoke helper now accepts --port and --cdp-port so future checks
 can avoid interfering with the user's server and browser.
+
+
+## Native round-trip engine revision (2026-12-01)
+
+User requested moving a full calculation of one or more round trips into C,
+with an `n_roundtrips` parameter starting at 1. Implemented:
+
+- `TravelingWaveSolver.advance_roundtrips(n_roundtrips=1, progress=None)`; validated
+  integer increments 1–10,000. `advance(steps)` remains available.
+- Optional C/FFTW engine in `diodesim/native/engine.c`, built locally by
+  `python -m diodesim.build_native` using the active Python/NumPy environment.
+  The ignored `engine.so` is already built for `.venv` (NumPy 2.5.5).
+- C owns the time loop, fused carrier/material/field update, bidirectional shifts,
+  batched FFTW diffraction, noise sampling, arm ring operations, output history,
+  profiles and spatial moment accumulation. Python owns all persistent arrays.
+- NumPy's static random-sampler library is linked, using the same PCG64 states and
+  real-then-imaginary order as Python; no new RNG/checkpoint format. Generator
+  locks are held while C executes. Arm overlap-save `_refill()` remains a Python/
+  NumPy callback every arm block, preserving the established causal filter.
+- OpenMP defaults to four threads for large grids. `DIODESIM_THREADS=1..32` controls
+  this; small grids run serially. No CUDA/GPU implementation was added.
+- Backend auto-selection when a matching build exists. `DIODESIM_BACKEND=c` requires
+  C and gives explicit errors; `python` forces the reference. A NumPy change needs
+  rebuilding; a missing/mismatched build automatically falls back in auto mode.
+- Live worker now makes one C call per complete round trip, with synchronized
+  progress/control callbacks every 64 steps. It acknowledges pause during the
+  native call and stops at the next RT boundary. Sweeps still call in 64-step
+  chunks for their existing pause/stop logic. Heavy diagnostics remain deferred.
+- UI footer/sidebar identify the actual C/FFTW or NumPy engine. Checkpoint metadata
+  includes the backend/FFTW version. Cross-backend load warns about floating-point
+  replay differences. Same-backend continuation is bitwise in the tested environment.
+- `scripts/benchmark_engine.py` measures complete increments with no server or saved
+  run files; defaults to one RT, with grid/backend/thread/RT count arguments.
+
+Measured with the user's `.venv` Python 3.12.3 / NumPy 2.5.5, FFTW 3.3.10, 4 threads:
+
+- Full RT at nz=40, nx=32: Python 1.491 s, C 0.445 s (~3.35×).
+- Matching 512-step fine-grid test at nz=1200, nx=32: Python 2.666 s, C 0.801 s (~3.33×).
+- **Completed fine-grid RT**: 95,615 steps, **150.627 s**. This is an actual C run,
+  not an estimate. No complete Python fine-grid RT was timed in this revision.
+- Full temporal snapshot diagnostics are excluded from these engine timings.
+
+Native tests compare complete reference/native trajectories (including odd lateral
+FFT sizes and reversed orientation), threaded-grid steps, random state, batched vs
+split RTs, and exact checkpoint continuation across partial arm blocks. Existing
+API tests verify advance/save/load/sweep/pause with the native engine enabled.
+The physical model remains unchanged and uncalibrated; coherent carrier-grating
+coupling and other previously documented missing physics remain unimplemented.
+
+Restart the server using the active virtual environment to use C. Do not stop the
+user's server automatically. Rebuild on another computer; compiler/OpenMP and
+`libfftw3.so.3` are required on Linux. README/MODEL include operation details.
+
+Verification completed: **42 tests passed** (38 native/numerical/persistence tests
+and 4 API/process tests). The 27 existing numerical tests also passed with the
+Python reference explicitly selected. JavaScript syntax, Python compilation,
+C compiler warnings, and `git diff --check` passed. API tests used temporary local
+servers and data directories; the user's running server and saved data were not
+modified. The optional browser smoke workflow was not rerun for this revision.

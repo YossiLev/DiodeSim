@@ -19,7 +19,7 @@ diodesim = "diodesim.server:main"
 include = ["diodesim*"]
 
 [tool.setuptools.package-data]
-diodesim = ["web/*"]
+diodesim = ["web/*", "native/*.c"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -12,6 +12,7 @@ import zipfile
 import numpy as np
 
 from .config import Configuration
+from . import native_backend
 
 SOLVER_VERSION = "traveling-wave-normalized-3"
 CHANNELS = ["left_mirror", "right_mirror", "left_in", "left_out", "right_in",
@@ -115,8 +116,12 @@ class DelayArm:
 class TravelingWaveSolver:
     def __init__(self, config):
         self.config = config
+        self._native = native_backend.load_library()
         self.environment = {"numpy": np.__version__, "python": platform.python_version(),
                             "backend": "numpy-cpu", "precision": "complex128/float64"}
+        if self._native is not None:
+            self.environment["backend"] = "c-fftw-cpu-1"
+            self.environment["fftw"] = self._native.diodesim_fftw_version().decode()
         self.replay_warning = None
         c = config
         self.x_um = (np.arange(c.nx) + .5 - c.nx/2) * c.window_width_um / c.nx
@@ -178,7 +183,20 @@ class TravelingWaveSolver:
         return np.fft.ifft(np.fft.fft(e)*self.arm_transfer(b_m)) * np.exp(
             .5j*self.kvac*c_inv_m*(self.x_um*1e-6)**2)
 
-    def advance(self, steps):
+    def advance_roundtrips(self, n_roundtrips=1, *, progress=None):
+        """Advance a complete increment in one engine call (default: one RT)."""
+        if isinstance(n_roundtrips, bool) or not isinstance(n_roundtrips, int) or not 1 <= n_roundtrips <= 10000:
+            raise ValueError("n_roundtrips must be an integer from 1 to 10,000")
+        self.advance(n_roundtrips*self.config.roundtrip_steps, progress=progress)
+
+    def advance(self, steps, *, progress=None):
+        if isinstance(steps, bool) or not isinstance(steps, int) or steps < 0:
+            raise ValueError("steps must be a nonnegative integer")
+        if self._native is not None:
+            return native_backend.advance(self, steps, progress)
+        self._advance_python(steps, progress=progress)
+
+    def _advance_python(self, steps, *, progress=None):
         c = self.config
         dt = c.dt_ps
         dz = c.length_mm/c.nz
@@ -254,6 +272,8 @@ class TravelingWaveSolver:
                 self.history.append([self.step_number//len(self.output), float(power.sum()*dt)])
                 if len(self.history) > 10_000:
                     self.history = self.history[-10_000:]
+            if progress is not None and self.step_number % 64 == 0:
+                progress()
             if not np.isfinite(self.plus).all() or not np.isfinite(self.minus).all():
                 raise FloatingPointError("Field overflow: reduce coefficients or refine the grid")
 

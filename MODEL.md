@@ -130,3 +130,28 @@ Relevant model hierarchy references from the physics discussion:
 - [Microscopic occupations, polarization and carrier grating in a quantum-well model](https://arxiv.org/html/1707.01582v1).
   That device is not assumed to be the user's bulk diode; it illustrates distinctions
   between state variables and approximation levels.
+
+
+## Native CPU execution
+
+The optional `c-fftw-cpu-1` engine executes the same discrete model and time grid
+in C, with four OpenMP threads by default for large grids. FFTW3 handles batched
+transverse transforms; NumPy still refills the delayed arm's overlap-save caches.
+The server, temporal analysis, and persistence remain Python. There is no GPU code.
+
+`advance_roundtrips(n_roundtrips=1)` is one engine call for the full requested
+increment. A callback every 64 completed steps exposes synchronized arrays/arm
+indices for live progress and worker commands. Live execution uses one round trip
+per batch; pause keeps its existing round-trip-boundary semantics. No pulse window,
+physical cell, lateral mode, or material process is dropped to obtain the speedup.
+
+Native noise uses NumPy's linked `random_standard_normal_fill` and the existing
+PCG64 bit-generator pointers while holding their locks. It preserves each stream's
+real-then-imaginary draw order and consumes the same number of random variates.
+Bit-generator state remains in the ordinary checkpoint. Builds are matched to the
+active NumPy version. FFTW and fused scalar material arithmetic change floating-
+point evaluation order relative to NumPy; numerical equivalence is tested within
+tolerance rather than claiming cross-engine bitwise trajectories. Same-engine
+checkpoint continuation, including partial arm blocks, is tested bitwise. The
+backend and FFTW version are recorded in checkpoint environment metadata; loading
+with a different environment warns without discarding the state.

@@ -138,7 +138,9 @@ function render(){
   $("extraction").textContent=`${fmt(c.output_fraction*100,1)}% output`;
   $("slice-z").max=c.gain_length_mm+c.absorber_length_mm;
   $("m2-result").textContent=$("m2").checked?`Selected-channel M²ₓ: ${fmt(s.channels[$("observation").value]?.m2,3)}`:"M²ₓ: calculation off";
-  $("backend-version").textContent=s.solver+" · complex128 / float64";
+  const engine=s.environment?.backend||"unknown";
+  $("backend-name").textContent=engine.startsWith("c-fftw")?"C / FFTW CPU engine":"NumPy CPU engine";
+  $("backend-version").textContent=s.solver+" · "+engine+" · complex128 / float64";
   const facts=[["Current / reverse bias",`${c.gain_current_a} A / ${c.absorber_bias_v} V`],["Gain / absorber cells",`${d.gain_cells} / ${d.absorber_cells}`],["Master seed",c.seed],["Left / right arm delay",`${fmt(d.left_delay_ps)} / ${fmt(d.right_delay_ps)} ps`],["Actual sampled fundamental",`${fmt(d.actual_fundamental_mhz,5)} MHz`]];
   const holder=$("state-facts");holder.replaceChildren();for(const [a,b]of facts){const row=document.createElement("div");row.className="smallstat";const k=document.createElement("span"),v=document.createElement("strong");k.textContent=a;v.textContent=b;row.append(k,v);holder.append(row);}
   if(state.error)message(state.error,true);else if(s.replay_warning)message(s.replay_warning,true);drawAll();

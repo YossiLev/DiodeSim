@@ -43,6 +43,58 @@ Pause keeps a state in worker memory. Save a checkpoint before stopping the serv
 Sweep queues are not yet persisted across server restarts; completed jobs have
 individual saved checkpoints.
 
+## Optional C calculation engine
+
+The native CPU engine runs a complete round-trip increment inside one C call.
+It handles local material/field updates, diffraction, noise sampling, arm ring
+updates, output recording, and spatial moments. Python retains arm-filter FFT
+block refills, diagnostics, checkpoint storage, and the server. No GPU is used.
+
+On Linux, with a C compiler supporting OpenMP and the FFTW3 double-precision runtime
+(`libfftw3.so.3`), build using the **same Python environment as the server**:
+
+```bash
+source .venv/bin/activate
+python -m diodesim.build_native
+python -m diodesim
+```
+
+The engine is already built for this workspace's virtual environment. Restart an
+existing server to load it; the UI identifies **C / FFTW CPU engine**. Compatible
+builds are selected automatically. Without a compatible build, Python remains
+available. Rebuild after changing NumPy, moving computers, or editing the C engine.
+The generated binary is not committed. No additional Python packages are needed.
+
+Use `DIODESIM_BACKEND=c` to require the compiled engine and report an error if it
+is unavailable; `DIODESIM_BACKEND=python` selects the reference implementation.
+`DIODESIM_THREADS` selects 1–32 threads (default 4); small grids run serially.
+
+```bash
+DIODESIM_BACKEND=c python -m diodesim
+python scripts/benchmark_engine.py --backend c --nz 1200 --nx 32 --n-roundtrips 1
+```
+
+From Python: `solver.advance_roundtrips(n_roundtrips=1)` advances one complete
+increment. Larger increments are supported. The live worker calls C once per
+round trip and services progress/control callbacks every 64 completed steps, so
+Pause is acknowledged during the calculation and stops at the round-trip boundary.
+Sweeps retain their existing 64-step control chunks using the same C engine.
+
+Measured here with Python 3.12.3, NumPy 2.5.5, FFTW 3.3.10 and four threads:
+
+| Calculation | Python | C |
+| --- | ---: | ---: |
+| One full round trip, nz=40, nx=32 | 1.49 s | 0.445 s |
+| 512 steps, nz=1200, nx=32 | 2.67 s | 0.801 s |
+| One full round trip, nz=1200, nx=32 (95,615 steps) | not timed | 150.6 s |
+
+These timings exclude full snapshot analysis and are not promises for other
+computers or configurations. The roughly 3.3× comparison uses matching workloads;
+the fine-grid complete-round-trip number is an actual run, not an extrapolation.
+Native/reference results agree within floating-point tolerance; checkpoint replay
+is bitwise exact on the same tested backend/environment. Switching backend or
+FFT/NumPy version can change roundoff and is reported on checkpoint load.
+
 ## First run
 
 1. Leave the default coarse grid for a quick workflow check. Choose one or a few
@@ -109,8 +161,8 @@ excited fraction, not a calibrated density in m⁻³.
 
 The default 40 × 32 diode grid gives Δt approximately 1.459 ps and approximately
 3,187 samples per cavity round trip. It is intentionally too coarse for a reliable
-1 ps pulse calculation. At nz=1,200, Δt is about 0.049 ps, but this Python time loop
-is substantially slower. The app reports resolution and estimates main-state memory;
+1 ps pulse calculation. At nz=1,200, Δt is about 0.049 ps and the calculation
+is substantially more expensive even with the C engine. The app reports resolution and estimates main-state memory;
 temporary arrays and JSON snapshots require additional memory. It rejects excessive
 allocations and unresolved contact regions, but passing validation does not establish
 physical or numerical convergence.
@@ -133,6 +185,9 @@ controls; the working client does not present them as implemented.
 diodesim/
   config.py       Immutable validated configuration and derived grid/delays
   solver.py       Numerical state, advance(), diagnostics, portable checkpoints
+  native/engine.c Native time loop, FFTW diffraction, NumPy RNG sampling
+  native_backend.py  ctypes adapter; Python owns checkpointable arrays
+  build_native.py Build optional C engine with the active Python environment
   worker.py       Process lifecycle, commands, sweep execution, state events
   server.py       Local HTTP API and asset serving
   web/            HTML/CSS/JavaScript client; canvas charts, no framework build
@@ -141,11 +196,11 @@ Design/           Original static UI concepts
 PROJECT_NOTES.md  Experimental context, decisions, and project handoff
 ```
 
-`TravelingWaveSolver.advance(steps)` is the intended acceleration boundary. It keeps
-contiguous NumPy arrays in the numerical worker. Profile it before moving the loop
-into C/C++ or another compiled backend; avoid per-cell Python-to-C calls and repeated
-large-array copies. A future backend must preserve the state/checkpoint contract
-or declare a new solver version. The web server need not change with that backend.
+`TravelingWaveSolver.advance_roundtrips(n_roundtrips=1)` is the batch interface;
+`advance(steps)` supports partial increments. Both dispatch to the selected engine.
+The native adapter passes pointers to contiguous arrays without copying the main
+state. The Python implementation remains a numerical reference and fallback.
+Both engines share the checkpoint contract and provisional physical model.
 
 The HTTP server uses Python's standard library for this local first version. A
 framework is not needed to run it; the API and worker boundary can be retained if
