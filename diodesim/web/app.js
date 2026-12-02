@@ -130,7 +130,7 @@ function drawAll(){
   const actual=Number($("slice-z").value),z=actual>s.axes.z_mm.at(-1)?s.axes.z_mm.length-1:zi;
   const peak=Math.max(...s.maps.plus[z],...s.maps.minus[z],1e-30);
   chart("slice-chart",[{x:s.axes.x_um,y:s.maps.plus[z].map(v=>v/peak)},{x:s.axes.x_um,y:s.maps.minus[z].map(v=>v/peak)}],"Lateral position (μm)","Intensity · teal +z / orange −z");
-  chart("spectrum-chart",[s.spectrum],"Frequency offset (THz)","Relative power (dB)");chart("rf-chart",[s.rf],"Frequency (MHz)","Relative power (dB)");chart("compression-chart",[s.pulse,s.compressed],"Local time (ps)","Teal: output · orange: compressed");chart("ac-chart",[s.autocorrelation],"Delay (ps)","Normalized autocorrelation");
+  chart("spectrum-chart",[s.spectrum],"Frequency offset (THz)","Relative power (dB)");chart("rf-chart",[s.rf],"Frequency (GHz)","Relative power (dB)",[0,1,-120,0]);chart("compression-chart",[s.pulse,s.compressed],"Local time (ps)","Teal: output · orange: compressed");chart("ac-chart",[s.autocorrelation],"Delay (ps)","Normalized autocorrelation");
   const channel=s.channels[$("observation").value];chart("spatial-chart",[channel],channel.unit==="mrad"?"Lateral angle (mrad)":"Lateral position (μm)");
   if(studyState){const done=(studyState.completed||[]).filter(j=>j.run);chart("sweep-chart",[{x:done.map(j=>j.value),y:done.map(j=>j.run.metrics.output_energy_au)}],studyState.plan?.parameter||"Parameter","Output energy (a.u.)");}
   if(comparison)drawComparison();
@@ -151,6 +151,9 @@ function render(){
   syncOrientationControls();
   renderProgress();
   const analysis=s.analysis;
+  $("rf-status").textContent=s.rf?.windows
+    ? `0–1 GHz · ${s.rf.windows}/${s.rf.max_windows||100} completed round trips · ${fmt(s.rf.duration_ns,2)} ns record · ${fmt(s.rf.resolution_mhz,2)} MHz bin spacing · ${fmt(s.rf.samples_per_bin,0)} samples/bin · Hann window. Record ends at RT ${s.rf.end_roundtrip}.`
+    : "0–1 GHz · waiting for completed round trips and full analysis; collecting up to 100 round trips.";
   $("diagnostics-status").textContent=analysis?.deferred
     ? `Graphs update at completed round trips; intermediate updates carry only round-trip/time numbers. Spectra, autocorrelation and compression ${analysis.step==null?"have not been computed":`are from RT ${fmt(analysis.roundtrip,3)}`}. They refresh automatically when the run pauses.`
     : `Full temporal diagnostics computed at RT ${fmt(analysis?.roundtrip ?? s.fractional_roundtrip,3)}. Repeated views reuse the cached analysis.`;

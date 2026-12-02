@@ -111,9 +111,28 @@ second-moment accumulators continue to be collected without temporal FFT analysi
 
 - Full-window output trace, strongest-feature FWHM, local maxima over 30% of peak.
 - Optical spectrum from the complex output field, summed incoherently over x.
-- RF spectrum from the mean-subtracted output power; one round-trip record has
-  approximately 215 MHz resolution and cannot establish narrow RF linewidths.
-- Periodic intensity autocorrelation of that record. No automatic deconvolution.
+- RF spectrum: 0–1 GHz, from actual output intensity over the latest 100
+  completed round trips (fewer during startup), mean-subtracted and Hann-windowed.
+  At 215 MHz cavity repetition, 100 RTs span about 465 ns: 2.15 MHz bin spacing;
+  the Hann window broadens spectral peaks beyond that spacing. This short record
+  cannot establish narrow RF linewidths. The UI reports record length, bin spacing
+  and the last included RT. RF analysis retains the existing pause/request cadence.
+  Every frequency bin in 0–1 GHz is sent to the chart without display downsampling.
+  RF intensity is reduced once per RT to approximately one stored sample per
+  1,000 solver samples. Groups are smaller on coarse grids to keep stored spacing
+  at most approximately 50 ps (or the solver dt if already larger). Three causal
+  moving-average stages precede equal-duration bin averaging, suppressing aliases;
+  cumulative sums keep collection O(N). Fractional boundary bins include the
+  remainder without irregular timestamps. Filter tails continue across RTs and
+  checkpoints. This is a finite-response detector approximation, not an ideal
+  anti-alias filter: at 50-ps bins attenuation at 1 GHz is about 0.14 dB and causal
+  delay is about 100 ps. The solver and all other traces retain their original dt.
+  Previous full-rate ten/100-RT checkpoints are reduced chronologically on import;
+  unavailable pre-record filter history starts at zero. They then accumulate more.
+  The scalar intensity history is checkpointed; older checkpoints collect fresh
+  history upon continuation. No additional complex-field history is retained.
+- Periodic intensity autocorrelation of the full-resolution single-RT output
+  record. No automatic deconvolution.
 - External quadratic-phase compression as postprocessing only.
 - Lateral profiles integrated over the last completed round trip, or the partial
   record before the first completion. Each profile is normalized to its own peak.

@@ -3,6 +3,13 @@ from dataclasses import asdict, dataclass, fields
 import math
 
 C_MM_PS = 0.299792458
+RF_RECORD_WINDOWS = 100
+
+
+def rf_sampling(samples, dt_ps):
+    """About 1000 inputs/bin, limited to ~50 ps/bin for the 0–1 GHz display."""
+    bins = min(samples, max(math.ceil(samples/1000), math.ceil(samples*dt_ps/50)))
+    return bins, max(1, samples//bins)
 
 
 @dataclass(frozen=True)
@@ -91,6 +98,8 @@ class Configuration:
             "gain_cells": self.nz - round(self.nz * self.absorber_length_mm / self.length_mm),
             "absorber_cells": round(self.nz * self.absorber_length_mm / self.length_mm),
             "estimated_state_mb": (self.roundtrip_steps * self.nx * 16 * 2
+                                   + rf_sampling(self.roundtrip_steps, self.dt_ps)[0] * RF_RECORD_WINDOWS * 8
+                                   + 3*(rf_sampling(self.roundtrip_steps, self.dt_ps)[1]-1)*8
                                    + self.nz * self.nx * 16 * (8 + 2*(self.temporal_substeps if self.temporal_substeps > 1 else 0))) / 1e6,
         }
 

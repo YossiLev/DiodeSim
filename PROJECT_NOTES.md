@@ -758,3 +758,84 @@ screens. Narrow-screen navigation retains its existing flow layout. Changes are
 limited to app.css; refresh the browser to apply them. No server restart needed.
 Validation: reviewed desktop grid, larger-text and mobile breakpoint interactions;
 `git diff --check` passed. Next step: user feedback on scrolling and readability.
+
+## Multi-round-trip RF spectrum — 2026-12-02
+
+The user clarified that RF should resolve pulse repetition over 0–1 GHz, using at
+least 5–10 cavity windows. Implemented a rolling ten-completed-RT output-intensity
+record, copied once per RT by both Python and native callback paths. This records
+actual successive extracted output, not a tiled single RT or intracavity spatial
+snapshot. Partial startup records are not padded; until the first RT completes
+there is no RF spectrum. At the default ~215 MHz cavity frequency ten RTs provide
+~46.5 ns observation and ~21.5 MHz Fourier bin spacing. Fewer RTs during startup
+have coarser bins. Mean subtraction and Hann windowing reduce leakage; Hann peak
+width exceeds bin spacing and this remains unsuitable for narrow linewidths.
+
+RF plot axis is now GHz, fixed at 0–1 GHz and -120–0 relative dB, normalized within
+the displayed band. A caption shows collected RT count, duration, bin spacing and
+last included RT. Temporal FFTs retain existing pause/explicit-analysis cadence;
+completed RT previews reuse cached analysis with its original provenance. No new
+within-RT graphics transfer, C ABI change, or per-time-step callback. Extra storage
+is ten scalar float64 intensity arrays (~8 MB at 100,000 samples/RT), not complex
+lateral fields; configuration memory estimates include it.
+
+Checkpoints include rf_history and rf_windows as an optional schema-3 extension.
+Older checkpoint formats still load and collect fresh RF history upon continuation.
+New checkpoints retain the rolling ring and chronological position exactly. Native
+engine does not need rebuilding. Restart the Python server and refresh the browser
+to use this change; user server and existing saved states were not touched.
+
+Added tests for a subharmonic requiring multiple RTs, ring wrapping, checkpoint
+replay, startup/partial RTs and old checkpoint loading. Extended native/Python
+trajectory comparison to RF records; legacy-checkpoint fixtures omit the new array.
+MODEL.md updated. Next: assess RF plots on user runs; longer configurable records
+or calibrated detector response could be added if needed.
+
+Validation completed: **77 tests passed**, including HTTP/worker, RF, native/reference,
+checkpoint and performance-path tests. JS syntax, existing client numeric-progress
+checks and diff whitespace checks passed. HTTP tests used temporary server sockets
+outside the sandbox; the user's active server was not restarted.
+
+## Higher-resolution RF with grouped samples — 2026-12-02
+
+User requested 10x finer RF resolution, then explicitly approved combining roughly
+1,000 consecutive samples to reduce storage/FFT cost. Completed the interrupted
+100-RT history change with reduced scalar intensity sampling. The full observation
+span is still 100 actual completed RTs (~465 ns at 215 MHz), giving ~2.15 MHz bin
+spacing. The spectrum sends every bin in 0–1 GHz to the chart. Startup reports the
+shorter actual record; no repeated RT or zero-padding claims additional resolution.
+
+`config.rf_sampling` targets ~1000 input samples/bin, limits spacing to ~50 ps on
+coarse solver grids (never invents finer dt), and includes reduced history/filter
+memory in configuration estimates. Three streaming causal moving averages before
+bin averaging suppress aliases. Cumulative sums give O(N) collection once per RT,
+not per timestep. Fractional bins handle non-divisible RT sample counts with uniform
+sampling and no discarded remainder. Filter tails cross RT boundaries. This is a
+finite filter/detector response, not an ideal brick-wall filter; at 50 ps bins its
+combined response attenuates 1 GHz by ~0.14 dB and delays intensity ~100 ps. No
+calibration correction is applied; RF power remains relative dB within the band.
+C core, diode dt and full-resolution output/pulse/optical diagnostics are unchanged.
+
+RF ring and three filter tails are checkpointed (optional schema-3 array extension,
+21 entries). Older full-rate ten/100-RT rings import chronologically through the
+reducer; missing pre-record filter history starts at zero. Old records without RF
+start collecting anew. New checkpoints resume filter/history exactly. C ABI remains
+unchanged. Server restart and browser refresh needed; no C rebuild. User server
+was not restarted and existing checkpoints were not altered.
+
+Measured locally with 95,615 inputs/RT: 96 stored samples/RT (~996 inputs/bin), RF
+history 76,800 bytes + filter tails 23,856 bytes. Collection averaged ~3.54 ms/RT
+(10 synthetic windows); 100-RT reduced RF analysis ~0.47 ms (synthetic filled ring).
+These are diagnostic-only microbenchmarks, not full solver timing guarantees.
+
+Tests cover 100-RT frequency spacing/subharmonic detection, ring wrapping, raw
+checkpoint conversion, exact reduced-filter checkpoint continuation, coarse-grid
+sampling limits and alias suppression (>80 dB for the tested out-of-band tone while
+preserving a 0.43 GHz tone). MODEL.md and the RF caption now describe this behavior.
+Next: inspect user spectra after enough round trips; longer records or adjustable
+detector bandwidth can be added later if required.
+
+Validation: **81 tests passed**, including native/Python trajectories and HTTP
+checkpoint workflows. JS syntax and numeric-progress client checks passed;
+`git diff --check` passed. No server or simulation configuration was changed by
+verification (HTTP tests used isolated temporary instances).

@@ -114,6 +114,7 @@ def advance(solver, steps, progress=None):
                 native.cindex = 0
             elif event == 3:
                 synchronize()
+                solver._record_rf_window()
                 energy = float((solver.output_power*c.window_width_um/c.nx).sum()*c.dt_ps)
                 solver.history.append([state.step//c.roundtrip_steps, energy])
                 solver.history[:] = solver.history[-10_000:]

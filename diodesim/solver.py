@@ -11,7 +11,7 @@ import zipfile
 
 import numpy as np
 
-from .config import Configuration
+from .config import Configuration, RF_RECORD_WINDOWS, rf_sampling
 from . import native_backend
 
 SOLVER_VERSION = "traveling-wave-normalized-4"
@@ -186,7 +186,63 @@ class TravelingWaveSolver:
         self.last_fields = np.zeros((len(CHANNELS), c.nx), dtype=complex)
         self.history = []
         self.output_power = np.zeros(c.roundtrip_steps)
+        self.rf_bins, self.rf_group = rf_sampling(c.roundtrip_steps, c.dt_ps)
+        self.rf_history = np.zeros((RF_RECORD_WINDOWS, self.rf_bins))
+        self.rf_filter_history = np.zeros((3, self.rf_group-1))
+        self.rf_windows = 0
         self._analysis_cache = None
+
+    def _reduce_rf_window(self, power):
+        """Streaming low-pass then equal-duration intensity averages, O(N).
+
+        Three causal moving averages suppress aliases before decimation. Their
+        tails cross RT boundaries and are checkpointed. Fractional boundary bins
+        preserve uniform timestamps and include every input (no dropped remainder).
+        """
+        values = power
+        group = self.rf_group
+        if group > 1:
+            for stage in range(3):
+                padded = np.concatenate((self.rf_filter_history[stage], values))
+                self.rf_filter_history[stage] = padded[-(group-1):]
+                integral = np.concatenate(([0.0], np.cumsum(padded)))
+                values = np.maximum((integral[group:]-integral[:-group])/group, 0)
+        edges = np.linspace(0, len(values), self.rf_bins+1)
+        integral = np.concatenate(([0.0], np.cumsum(values)))
+        return np.maximum(np.diff(np.interp(edges, np.arange(len(integral)), integral))
+                          / (len(values)/self.rf_bins), 0)
+
+    def _record_rf_window(self):
+        """Retain real output intensity, once per completed RT (both engines)."""
+        self.rf_history[self.rf_windows % len(self.rf_history)] = self._reduce_rf_window(self.output_power)
+        self.rf_windows += 1
+
+    def rf_spectrum(self):
+        """Finite-record, mean-removed Hann periodogram, 0–1 GHz.
+
+        Never repeat a single RT or pad missing startup data to claim resolution.
+        Only intensity is retained; no extra complex-field history or engine ABI.
+        """
+        count = min(self.rf_windows, len(self.rf_history))
+        if not count:
+            return {"x": [], "y": [], "windows": 0, "max_windows": RF_RECORD_WINDOWS, "duration_ns": 0,
+                    "resolution_mhz": None, "end_roundtrip": None}
+        order = (np.arange(count) + self.rf_windows-count) % len(self.rf_history)
+        record = self.rf_history[order].reshape(-1)
+        sample_ps = self.config.roundtrip_steps*self.config.dt_ps/self.rf_bins
+        duration_ns = len(record)*sample_ps/1000
+        signal = (record-record.mean())*np.hanning(len(record))
+        frequencies = np.fft.rfftfreq(len(record), d=sample_ps/1000)
+        band = frequencies <= 1.0
+        power = np.abs(np.fft.rfft(signal)[band])**2
+        db = 10*np.log10(np.maximum(power/max(float(power.max()), 1e-300), 1e-12))
+        return {"x": frequencies[band].tolist(), "y": db.tolist(),
+                "windows": count, "max_windows": RF_RECORD_WINDOWS,
+                "duration_ns": duration_ns, "resolution_mhz": 1000/duration_ns,
+                "end_roundtrip": self.step_number//self.config.roundtrip_steps,
+                "window": "Hann", "sample_interval_ps": sample_ps,
+                "samples_per_bin": self.config.roundtrip_steps/self.rf_bins,
+                "filter": "three causal moving averages + bin averaging"}
 
     @property
     def pump(self):
@@ -300,6 +356,7 @@ class TravelingWaveSolver:
                 (ek*xx).sum(axis=1)))
             self.step_number += 1
             if self.step_number % len(self.output) == 0:
+                self._record_rf_window()
                 self.profiles[:] = self.profile_sums / len(self.output)
                 self.profile_sums.fill(0)
                 self.moments[:] = self.moment_sums
@@ -334,8 +391,6 @@ class TravelingWaveSolver:
             omega = 2*np.pi*np.fft.fftfreq(len(e), d=c.dt_ps)
             spec = np.fft.fftshift(np.sum(np.abs(spectrum)**2, axis=1))
             frequencies = np.fft.fftshift(omega/(2*np.pi))
-            rf = np.abs(np.fft.rfft(power-power.mean()))**2
-            rf_f = np.fft.rfftfreq(len(power), d=c.dt_ps)*1e6
             autocorrelation = np.fft.ifft(np.abs(np.fft.fft(power))**2).real
             compressed = np.fft.ifft(spectrum*np.exp(-.5j*compression_gdd*omega[:, None]**2), axis=0)
             cp = np.sum(np.abs(compressed)**2, axis=1)
@@ -345,7 +400,7 @@ class TravelingWaveSolver:
                 "compressed": {"x": local_time.tolist(), "y": normalized(cp[ci])},
                 "autocorrelation": {"x": local_time.tolist(), "y": normalized(autocorrelation[(np.arange(-radius, radius+1))%len(e)])},
                 "spectrum": decimate(frequencies, 10*np.log10(np.maximum(spec/max(float(spec.max()), 1e-300), 1e-12))),
-                "rf": decimate(rf_f[:min(len(rf), 600)], 10*np.log10(np.maximum(rf[:600]/max(float(rf.max()), 1e-300), 1e-12)), peak=True),
+                "rf": self.rf_spectrum(),
             }
         empty = {name: {"x": [], "y": []} for name in ("compressed", "autocorrelation", "spectrum", "rf")}
         analysis_key, analysis_data = self._analysis_cache or ((None, None), empty)
@@ -405,10 +460,11 @@ class TravelingWaveSolver:
 
     def save(self, path, *, compressed=True):
         arrays = {name: getattr(self, name) for name in
-                  ["plus", "minus", "carriers", "output", "output_power", "profiles", "profile_sums", "last_fields", "moment_sums", "moments", "plus_history", "minus_history"]}
+                  ["plus", "minus", "carriers", "output", "output_power", "profiles", "profile_sums", "last_fields", "moment_sums", "moments", "plus_history", "minus_history", "rf_history", "rf_filter_history"]}
         metadata = {"solver": SOLVER_VERSION, "schema": 3, "config": self.config.to_dict(),
                     "environment": self.environment,
-                    "step_number": self.step_number, "history": self.history, "rng": {}, "arms": {}}
+                    "step_number": self.step_number, "history": self.history, "rng": {}, "arms": {},
+                    "rf_windows": self.rf_windows}
         for name in ["initial", "plus", "minus"]:
             metadata["rng"][name] = getattr(self, "rng_"+name).bit_generator.state
         for name in ["left", "right"]:
@@ -431,7 +487,7 @@ class TravelingWaveSolver:
         with zipfile.ZipFile(path) as archive:
             if sum(i.file_size for i in archive.infolist()) > 900_000_000:
                 raise ValueError("Checkpoint is too large")
-            if len(archive.infolist()) not in (14, 17, 19):
+            if len(archive.infolist()) not in (14, 17, 19, 20, 21):
                 raise ValueError("Unexpected checkpoint structure")
         with np.load(path, allow_pickle=False) as data:
             meta = json.loads(str(data["metadata"]))
@@ -461,6 +517,32 @@ class TravelingWaveSolver:
             if not isinstance(meta["step_number"], int) or meta["step_number"] < 0:
                 raise ValueError("Invalid checkpoint time")
             solver.step_number = meta["step_number"]
+            if "rf_history" in data:
+                record = data["rf_history"]
+                count = meta.get("rf_windows")
+                if (record.shape not in ((10, config.roundtrip_steps),
+                                             (RF_RECORD_WINDOWS, config.roundtrip_steps), solver.rf_history.shape)
+                        or record.dtype != solver.rf_history.dtype
+                        or not np.isfinite(record).all() or np.any(record < 0)
+                        or type(count) is not int or not 0 <= count <= solver.step_number//config.roundtrip_steps):
+                    raise ValueError("Invalid checkpoint RF history")
+                if "rf_filter_history" in data:
+                    tail = data["rf_filter_history"]
+                    if (record.shape != solver.rf_history.shape or tail.shape != solver.rf_filter_history.shape
+                            or tail.dtype != solver.rf_filter_history.dtype or not np.isfinite(tail).all()):
+                        raise ValueError("Invalid checkpoint RF filter history")
+                    solver.rf_history[:] = record
+                    solver.rf_filter_history[:] = tail
+                    solver.rf_windows = count
+                else:
+                    # Import old full-rate 10/100-RT rings chronologically.
+                    # Missing older RTs never become fictitious zero-filled data.
+                    valid = min(count, len(record))
+                    order = (np.arange(valid) + count-valid) % len(record)
+                    for i, row in enumerate(record[order]):
+                        solver.rf_history[i] = solver._reduce_rf_window(row)
+                    solver.rf_windows = valid
+            # Older checkpoints have no multi-RT history; collect fresh complete RTs.
             history = np.asarray(meta["history"], dtype=float)
             if history.size and (history.ndim != 2 or history.shape[1] != 2 or not np.isfinite(history).all()):
                 raise ValueError("Invalid checkpoint history")

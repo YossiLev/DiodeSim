@@ -83,7 +83,7 @@ def test_old_v3_checkpoint_import_preserves_reference_scheme(monkeypatch, tmp_pa
     s.save(path)
     with np.load(path, allow_pickle=False) as archive:
         arrays = {name: archive[name] for name in archive.files
-                  if name not in ("plus_history", "minus_history")}
+                  if name not in ("plus_history", "minus_history", "rf_history", "rf_filter_history")}
     meta = json.loads(str(arrays["metadata"]))
     meta["schema"], meta["solver"] = 2, "traveling-wave-normalized-3"
     meta["config"].pop("temporal_substeps")
