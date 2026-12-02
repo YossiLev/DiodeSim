@@ -1,6 +1,6 @@
 # DiodeSim — project and physics handoff
 
-Last updated: 2026-12-01 (Asia/Jerusalem).
+Last updated: 2026-12-02 (Asia/Jerusalem).
 
 ## Purpose and current stage
 
@@ -431,3 +431,330 @@ Python reference explicitly selected. JavaScript syntax, Python compilation,
 C compiler warnings, and `git diff --check` passed. API tests used temporary local
 servers and data directories; the user's running server and saved data were not
 modified. The optional browser smoke workflow was not rerun for this revision.
+
+
+## Delay-only arm performance experiment (2026-12-02)
+
+User remains dissatisfied with speed and needs Δt ≤ 0.1 ps for thousands of RTs.
+Requested a test with dispersion and linear arm ABCD operators disabled, retaining
+only delay and output-coupler loss outside the diode. Implemented a reversible,
+configuration-backed test rather than deleting the full operator:
+
+- New validated `arm_mode`: `full` (default/backward compatible) or `delay_only`.
+- Setup → external arms has a mode selector. Start new run applies it; Continue
+  preserves the old state/mode. Active bypass is prominently labeled in overview.
+- Delay-only bypasses left-arm GDD AND Gaussian bandwidth filtering, both B/C maps,
+  and the assumed 0.5% mirror loss. Only configured right-arm output extraction
+  remains. Complex fields are copied exactly through full-length delay rings.
+- Python DelayArm and C arm_step both have direct buffer paths, no arm FFTs or
+  filter refill callbacks. No FIR center delay is subtracted; filter_taps=1.
+- Diode diffraction, local carrier/gain/phase updates, noise, spatial output/far-
+  field and second-moment diagnostics remain active. Mirror diagnostic proxies
+  become copies of the outgoing facet fields; these are not calibrated camera planes.
+- Native ABI and backend bumped to 2. Rebuilt engine.so using .venv. Existing
+  native processes need restart; no user server or saved run was stopped/modified.
+- Configuration/checkpoint mode persists, no schema change. Old configurations
+  load with full optics. Full-arm parameters remain saved but are ignored in bypass.
+- benchmark_engine.py accepts --arm-mode full|delay_only and optional --steps for
+  short tests. Partial-test seconds/RT is explicitly marked estimated.
+
+Measured complete one-RT runs, .venv NumPy 2.5.5, C/FFTW, 4 threads, nx=32,
+nz=600: dt=0.09728952776612769 ps, 47,807 steps, full arms **38.6883 s**, delay-only
+**37.5981 s**, approximately **2.8% less elapsed time**. Each is one measurement,
+not a robust performance distribution; small timing differences are noisy.
+1,000 RT at the measured bypass rate extrapolates to **10.44 h** excluding analysis;
+1,000 RT were NOT run. Test artifacts are /tmp/diodesim-{full,delay}-arms-600.json.
+
+Conclusion: external arm transforms are a small share of current stepping cost.
+At nz=600, nx=32, one RT updates 917,894,400 material cells (both field directions
+share a cell). The present dt=ng*dz/c scheme doubles both z and time sample counts
+when dt halves, giving approximately quadratic temporal-resolution cost. Major
+future work: profile and redesign diode stepping, consider decoupling time and
+longitudinal resolution with a validated propagator/integrator, and benchmark
+resident GPU processing. Do not promise a GPU speedup or silently alter physics.
+No such algorithm/GPU changes were made in this experiment.
+
+Tests added for exact complex delay transport with FFT/refill calls forbidden,
+correct loss/extraction, ring wraps, bypass checkpoint replay, ignored arm
+parameters, and native/reference agreement. Existing numerical regression tests
+continue to cover the full operator. README/MODEL document operation and limits.
+
+Verification: **47 tests passed** (43 numerical/native/persistence tests and 4
+API/process tests), plus JavaScript syntax, Python compilation and diff checks.
+API tests required sockets outside the sandbox and used temporary servers/data.
+The native library is already rebuilt for .venv; no test files were added to
+user run storage. Suggested next discussion: choose a practical RT/time budget,
+then profile diode stages and assess a validated alternative to the dt↔dz
+one-cell scheme and/or a GPU-resident backend. Do not claim this arm experiment
+solves the thousands-of-RT performance requirement.
+
+## Native engine annotations (2026-12-02)
+
+Added explanatory comments throughout `diodesim/native/engine.c` at the user's
+request. They describe the eight integration stages, flattened array layouts,
+units and coefficient meanings, delay rings/filter caches, Python callback events,
+RNG ordering/locks, local carrier equations, bidirectional shifts, complex gain,
+diode diffraction/FFT normalization, noise/edge damping, observation channels,
+spatial moments and round-trip bookkeeping. Comments distinguish diagnostic mirror
+proxies and the delay-only experiment from diode propagation, and identify missing
+physics. The phase-law comment explicitly records that alpha currently multiplies
+the full net gain/loss coefficient, including fixed losses.
+
+Verified that stripping comments/whitespace leaves identical source text; compiler
+syntax/warning checks and `git diff --check` passed. No executable calculations,
+ABI, parameters, backend binary or running server were changed. No rebuild or
+numerical rerun is needed for this comments-only edit. Outstanding scientific and
+performance issues remain those recorded above; next work is still profiling and
+improving diode stepping / assessing GPU execution and calibrated physics.
+
+
+## Numeric-only progress within round trips (2026-12-02)
+
+User requested isolating data-transfer overhead: UI updates during a round trip
+should update only numerical RT/time, with graphical data sent at completed RTs
+and finally after the requested increment. Implemented across both boundaries:
+
+- Worker `publish()` now sends scalar `progress` events without calling snapshot()
+  while running inside an RT, including control-command acknowledgements. Existing
+  approximately two-second heartbeat retained. No graphical arrays are copied or
+  serialized on the worker queue for these messages.
+- At EVERY completed RT, worker publishes a graphical snapshot. Final requested
+  stop/manual-pause boundary publishes a final full-analysis snapshot. Running
+  boundaries keep previous sampled-map/deferred-temporal-analysis behavior.
+- WorkerSession merges scalar progress into cached state without recreating the
+  cached graph. Graphical snapshots receive UUID revision tokens, including reset,
+  load and analysis changes at an unchanged step. Failure/status information persists.
+- `/api/state?since_snapshot=<revision>` omits snapshot entirely if unchanged.
+  Plain `/api/state` remains compatible for unconditional inspection, returning the
+  cached graph plus separate current `progress` values. Revision tokens distinguish
+  sessions and state replacements. A fresh client retrieves one cached frame.
+- Client stores the last graphical frame locally, polls conditionally and runs only
+  renderProgress() for scalar responses; no canvas redraw or configuration rebuild.
+  RT/time, target, progress indicator and control availability stay live. Graphical
+  render() runs only on a new frame during automatic single-run polling. Cached
+  data remains available for user-requested view changes. Labels describe cadence.
+- Each RT generates a frame, but fast RTs may be coalesced by 1-second browser polling.
+  Sweeps retain their existing separate job-progress endpoint/behavior.
+- Numerical equations/C engine/checkpoint format unchanged; no C rebuild needed.
+  Restart the Python server and reload the browser to apply. User process/data untouched.
+
+Tests added: deterministic Python/native-worker scheduling with snapshot forbidden
+inside a round trip; scalar payloads <400 bytes; every RT/final frame; API revision
+omission, final completion and reset invalidation; JS polling simulation checks
+that scalar updates preserve the cached graph, update RT/time and skip redraw,
+while final data redraws. README/MODEL updated for this protocol. Outstanding
+performance work remains measuring the actual speed impact and improving diode
+stepping/GPU feasibility; no speedup is claimed from this revision alone.
+
+Validation: 7 targeted worker/API tests passed (2 worker scheduling + 5 API/process),
+client polling/render checks passed via `node tests/client_progress.js`, JavaScript
+syntax/Python compilation and diff checks passed. API tests used temporary servers
+and required local-socket permission outside the sandbox. No numerical tests were
+rerun because solver calculations did not change. Full Chrome smoke was not rerun;
+the client transport/render branch was exercised with mocked HTTP responses.
+
+## CPU runtime pipeline optimization (2026-12-02)
+
+User requested further runtime optimization after the scalar-only progress change.
+Profiled the C time loop, then optimized independent work without changing physics,
+cell/time resolution, random samples or diagnostic outputs:
+
+- Old four-thread nz=600/nx=32/2048-step delay-only profile: Gaussian generation/
+  packing 0.851 s (~52%), local carriers/field update 0.453 s (~28%), diode
+  diffraction 0.237 s (~15%), noise/edge pass 0.076 s (~5%), diagnostics ~0.007 s.
+  Graph/transfer work is excluded from these engine timings.
+- New engine overlaps two independent PCG64 noise streams with the material and
+  diffraction work. For >=3 actual team threads, threads 0/1 own the plus/minus
+  RNGs, remaining threads update disjoint diode z-planes and execute row-wise
+  two-direction FFTW plans. No FFT plan construction occurs inside parallel work.
+- Barrier before postprocessing ensures all neighboring old fields have been read
+  and both noise arrays are complete before any plus/minus field is overwritten.
+  Each plane updates the same shared carrier equation and lateral Fourier operator.
+  Small grids stay serial; one/two-thread teams use phased work sharing.
+- Noise buffers keep real/imaginary blocks separate, eliminating complex packing
+  passes. Same NumPy sampler, PCG64 states, variate counts and real-before-imaginary
+  order are retained exactly. No counter-based RNG or approximated noise introduced.
+- Scratch allocation reduced from 6*n to 4*n complex values plus diagnostic space;
+  per-cell material factor is a local scalar, not a persistent scratch array.
+- Compiler adds -fno-math-errno (solver never reads errno), without fast-math or
+  finite-only assumptions; explicit overflow detection retained and tested.
+- Default team increased from 4 to min(6, os.cpu_count()). DIODESIM_THREADS still
+  accepts 1..32. Four and six are preferable to three on this six-core machine
+  because three leaves only one material/FFT worker. benchmark CLI defaults match.
+- ABI/backend bumped to 3 / c-fftw-cpu-3; library rebuilt for .venv NumPy 2.5.5.
+  No checkpoint schema change. Existing checkpoint environment differences warn;
+  new backend checkpoint replay stays bitwise in the tested environment.
+- engine.c explanatory comments updated for the overlapped execution and barriers.
+  README/MODEL updated. Existing scalar-only progress / RT-boundary plots preserved.
+
+Benchmark evidence (same machine/Python/NumPy, snapshots excluded):
+
+- Paired completed RT at nz=600, nx=32, dt=0.0972895 ps, 47,807 steps:
+  archived old engine 4 threads **37.5165 s**, new engine 6 threads **21.1051 s**
+  (44% less time, 1.78x throughput); final normalized output energies identical
+  to reported double precision (0.011669590028340615).
+- New full-optics completed RT, same grid: **21.3224 s**, output energy
+  0.010045186462408163. No arm simplification required for the pipeline speedup.
+- Three-trial medians, 1,024 steps after 64 warmup steps, delay-only:
+  nz=600 old4=0.8612 s, new4=0.5436 s, new6=0.4479 s;
+  nz=1200 old4=1.5343 s, new4=1.1216 s, new6=0.8901 s.
+- Temporary raw results: /tmp/diodesim-runtime-comparison.json,
+  /tmp/diodesim-runtime-baseline-full-rt.json,
+  /tmp/diodesim-optimized-full-rt-600.json,
+  /tmp/diodesim-optimized-optics-rt-600.json.
+- Full long-run speed is not established by short trials; 1,000 RT were not run.
+  At 21.1 s/RT, 1,000 RT extrapolates to ~5.9 h before analysis, still substantial.
+
+Validation: **59 tests passed** including numerical/Python reference agreement,
+full/delay-only arms, checkpoint replay, scalar progress/API behavior and sweeps.
+New tests verify bitwise equal fields/carriers/output/moments and RNG states across
+1/2/3/4/6 threads for even/odd lateral grids, plus retained non-finite detection.
+C warning/syntax, Python compile, JavaScript syntax, client polling assertions and
+`git diff --check` passed. API tests used temporary local servers with socket
+permission outside the sandbox. User's server and saved runs were not changed.
+
+To apply: restart using .venv and check c-fftw-cpu-3 in UI. Explicit command:
+`DIODESIM_BACKEND=c DIODESIM_THREADS=6 .venv/bin/python -m diodesim`.
+C binary is already rebuilt locally; rebuild on another computer. Further large
+speedups still require investigating GPU-resident stepping or a validated change
+to the dt/dz-coupled integration method. No GPU/physical-model changes made here.
+
+Fine-grid completion measurement: nz=1200, nx=32, dt=0.048644763883063845 ps,
+95,615 steps, delay-only arms, new engine/six threads: **89.5430 s per completed
+RT**, final normalized output energy 0.01169221176144253. This is an actual full
+RT, not an extrapolation; raw result is /tmp/diodesim-optimized-full-rt-1200.json.
+Its roughly 4x cost relative to nz=600 remains consistent with the dt/dz coupling.
+
+## Independent time sampling / delayed sections and checkpoint I/O (2026-12-02)
+
+User asked to reduce algorithmic O() cost and improve loading/computation, with web
+research if useful. Implemented an OPTIONAL numerical discretization change; the
+old spatial/time-coupled reference remains the default. Do not describe the fast
+mode as identical fine-spatial-grid physics or silently apply it to an existing run.
+
+Research consulted (primary sources):
+- https://www.nature.com/articles/s41598-018-38183-1 (published characteristic/
+  delay-algebraic section method separates temporal and spatial resolution).
+- https://numpy.org/doc/stable/reference/generated/numpy.savez_compressed.html
+- https://numpy.org/doc/stable/reference/generated/numpy.lib.npyio.NpzFile.html
+  (compressed NPZ vs stored arrays, lazy loading). Some full-article fetches were
+  blocked by site access checks; search excerpts supplied the method description.
+  Our lumped complex-gain/Fourier split does NOT implement that paper's quantum-dot
+  material model or its exact trapezoidal polarization scheme.
+
+Implementation:
+
+- Config `temporal_substeps` K is integer 1..64 (default 1). Material count M=nz is
+  independent of fine temporal samples: dt=ng*L/(c*M*K). Typical test M=120,K=5
+  gives dt=0.09729 ps; M=120,K=10 gives dt=0.04864 ps with the default device.
+- Complex plus/minus arrays remain [M,nx], latest plane fields. Extra persistent
+  plus_history/minus_history arrays [K,M,nx] retain outgoing plane fields sampled
+  at every dt. At step q, slot q%K supplies the upstream field K samples earlier.
+  Histories are empty for K=1. Carrier equations update each dt using latest p/m;
+  gain/phase/diffraction are lumped over dz at section planes. Both Python and C
+  implement the same recurrence. This is a coarser spatial numerical approximation.
+- Each external arm includes K-1 additional storage samples for the chip's facet
+  half-section transits. Delay is exactly 2*(M-1)*K+(Dl+K)+(Dr+K)=2*M*K+Dl+Dr.
+  FIR center-delay subtraction still applies. No temporal interpolation is used.
+- Noise amplitude per section is sqrt(K*dt)*sqrt(N)*stripe*noise_amplitude, retaining
+  unsaturated accumulated per-transit variance as section count decreases at fixed
+  fine sampling. Different material grids still give different stochastic
+  realizations; no continuum-normalized spontaneous-emission claim is made.
+  Numerical edge damping is raised to K to retain per-transit edge attenuation.
+- Main diode stepping cost O(Nt*M*nx*log(nx)): reference K=1 forces M proportional
+  to Nt when dt is refined, yielding ~O(Nt^2) at fixed lateral size. Fixed M with
+  growing K gives ~linear Nt stepping work instead. Temporal arm filters/final
+  diagnostic FFTs retain their own complexity; no claim that all end-to-end work
+  becomes exactly linear. Memory retains fine histories/delays and grows with Nt.
+- Parallel threshold tuned from 4096 to 1024 material points to use the existing
+  pipeline on smaller material grids. Default up-to-six threads retained.
+- Native ABI/backend now 4 / c-fftw-cpu-4; rebuilt engine.so for .venv. Solver
+  identifier traveling-wave-normalized-4, checkpoint schema 3 adds two histories
+  (19 entries). v3/schema2 (17 entries) and v2/schema1 (14 entries) import as K=1.
+  Existing tests' legacy archive fixture excludes the two new history arrays.
+- UI adds "Time samples per section transit" and relabels z as material sections.
+  Active fast mode is prominently labeled EXPERIMENTAL. Dt/grid estimate includes
+  K. Start new run applies it; Continue retains existing state/scheme. Old configs
+  default K=1. No implicit conversion of an old full-grid checkpoint into fast mode.
+- Faster checkpoint restoration skips initialization noise that would be replaced
+  immediately and adopts validated arrays without unconditional extra copies;
+  ascontiguousarray retains correct C layout. Validation/pickle prohibition remains.
+- Application checkpoint writing now uses uncompressed ZIP_STORED NPZ to reduce
+  latency (larger files). Public solver.save defaults compressed=True for compact
+  explicit Python saves. Both formats load; upload size limits remain unchanged.
+- scripts/benchmark_engine.py adds --temporal-substeps. Added reusable deterministic
+  scripts/check_section_convergence.py and portable benchmark evidence in
+  benchmarks/section_delays_2026-12-02.json. README/MODEL document method and limits.
+
+Measured completed round trips, nx=32, six threads, snapshots excluded:
+- M120/K5, dt0.09729 ps, 47,807 samples, delay-only: **4.6748 s**, versus prior
+  full-grid M600/K1 **21.1051 s** (~4.5x at matching temporal resolution).
+- M120/K10, dt0.04864 ps, 95,615 samples, delay-only: **9.2888 s**, versus prior
+  M1200/K1 **89.5430 s** (~9.6x, coarser material resolution).
+- Full arm optics M120/K5: **5.09245 s**. No need to bypass optics for this method.
+- These are DIFFERENT spatial approximations; not evidence of identical long-run
+  mode-locking/collision dynamics. The time-scaling improvement requires fixed M.
+- Baseline startup profiling M600: creation0.015 s, loading a partly populated
+  compressed checkpoint0.097 s, full snapshot0.202 s, JSON1.4MB encoding0.034 s.
+  Startup/loading were much cheaper than roundtrip calculation on this machine.
+- Paired same populated fast-mode state: compressed36.02MB save1.139 s/load0.176 s;
+  stored50.56MB save0.043 s/load0.034 s. Excludes analysis/browser rendering.
+
+Validation: **75 tests passed** across numerical/native/worker/API tests (full
+74-test suite passed, followed by six API tests including the newly added K>1
+checkpoint workflow). New tests include exact whole-cavity impulse delays for
+K1/2/5/10, analytic complex linear gain and lateral Fourier diffraction at several
+section grids, nonlinear pulse refinement, Python/C agreement with returned full-
+optics fields, partial section-history and FFT-cache checkpoint replay, compressed/
+stored loading, v3 import, parameter bounds and API save/load. C warnings, Python
+compilation, JS syntax/client polling checks and diff checks passed.
+
+Controlled nonlinear single-pass numerical check (prescribed 10-ps intensity-FWHM
+input ONLY in the test, no production pulse seeding), same dt0.09729 ps:
+relative output-intensity trace L2 vs M600/K1 = 0.136% (M300/K2), 0.271% (M200/K3),
+0.541% (M120/K5), 1.212% (M60/K10). This establishes refinement behavior for that
+fixture only. It does not validate startup, coherent collisions, many-RT attractors,
+shorter/higher-chirp pulses or spatial-mode selection. Known missing coherent grating,
+material polarization, calibrated response and transport remain missing.
+
+To use: save existing state, restart the server from .venv (native is rebuilt),
+reload client; Setup: material sections120, time samples/section5 (or10), lateral32,
+then Start new run. Reference K1 remains available for convergence. Check UI backend
+c-fftw-cpu-4. User's active server/saved runs were not stopped or changed. Older /tmp
+benchmark harnesses that inject archived libraries must not be reused with the
+new State layout (ABI changed). No CUDA/GPU code added. Next scientific work is
+longer nonlinear/collision/transverse convergence studies; next runtime target is
+GPU or other validated propagators if these section approximations are inadequate.
+
+## Optional larger text — 2026-12-02
+
+Completed the user's accessibility request in the live HTML/JS client. A persistent
+**Larger text +30%** toggle in the top bar increases all explicit CSS text sizes by
+1.3, including controls, help text, navigation and canvas chart/heatmap labels.
+Normal mode preserves previous sizes. The button exposes its state through
+`aria-pressed` and is keyboard accessible; visible keyboard focus was added.
+
+The browser preference uses localStorage key `diodesim.largeText` and is restored
+on page load, independently of simulation configuration and saved states. Storage
+failures still allow toggling for the current page. Toggling redraws cached charts;
+it does not restart or modify a simulation or fetch diagnostic data. Larger mode
+adds chart label space, a wider desktop sidebar and responsive wrapping/stacking.
+Files: diodesim/web/index.html, app.css, app.js. Static Design mockups unchanged.
+
+Validation: JS syntax and existing client progress checks passed; headless Chrome
+verified 1.3 font ratios for body, heading, label, navigation and toggle, stored
+preference and return to normal size. Desktop and narrow-screen static UI checked
+for horizontal overflow. No native rebuild or server restart required; refresh the
+browser to load the control. No new numerical issues; next step is user feedback
+on readability with actual simulation data.
+
+## Persistent left navigation — 2026-12-02
+
+The live client's desktop sidebar now stays visible while the main page scrolls
+(CSS sticky positioning, top:0, viewport height, aligned to the top of its grid
+cell). It scrolls independently when its contents exceed the available height,
+including with larger text enabled, so all navigation remains accessible on short
+screens. Narrow-screen navigation retains its existing flow layout. Changes are
+limited to app.css; refresh the browser to apply them. No server restart needed.
+Validation: reviewed desktop grid, larger-text and mobile breakpoint interactions;
+`git diff --check` passed. Next step: user feedback on scrolling and readability.

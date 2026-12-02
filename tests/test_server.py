@@ -93,8 +93,9 @@ def test_manual_pause_stops_at_roundtrip_boundary(service):
     service("/api/advance", {"roundtrips": 100})
     live = service("/api/state")
     assert live["status"] == "running"
-    assert live["snapshot"]["analysis"]["deferred"]
-    assert live["snapshot"]["preview"]
+    # Cached graphics stay at the last boundary; separate scalar progress is live.
+    assert live["snapshot"]["step"] % live["snapshot"]["derived"]["roundtrip_steps"] == 0
+    assert live["progress"]["step"] >= live["snapshot"]["step"]
     service("/api/pause", {})
     state = wait_for(service, "/api/state", lambda s: s["status"] == "paused")
     snap = state["snapshot"]
@@ -102,3 +103,38 @@ def test_manual_pause_stops_at_roundtrip_boundary(service):
     assert snap["roundtrip"] < 100
     assert snap["analysis"]["current"]
     assert not snap["analysis"]["deferred"]
+
+
+def test_graph_revision_avoids_resending_arrays_and_refreshes_on_completion(service):
+    initial = service("/api/state")
+    revision = initial["snapshot_revision"]
+    scalar = service("/api/state?since_snapshot="+revision)
+    assert "snapshot" not in scalar
+    assert "progress" in scalar
+    assert len(json.dumps(scalar)) < 1024
+    service("/api/advance", {"roundtrips": 1})
+    final = wait_for(service, "/api/state?since_snapshot="+revision,
+                     lambda s: s["status"] == "paused" and s.get("snapshot", {}).get("roundtrip") == 1)
+    assert final["snapshot_revision"] != revision
+    assert final["snapshot"]["analysis"]["current"]
+    assert final["progress"]["step"] == final["snapshot"]["step"]
+    assert "snapshot" not in service("/api/state?since_snapshot="+final["snapshot_revision"])
+    # Starting over at the same step must still invalidate the graphical cache.
+    service("/api/reset", {"config": initial["snapshot"]["config"]})
+    reset = service("/api/state?since_snapshot="+final["snapshot_revision"])
+    assert reset["snapshot"]["step"] == 0
+    assert reset["snapshot_revision"] != final["snapshot_revision"]
+
+
+def test_section_delay_mode_survives_api_checkpoint_load(service):
+    config = Configuration.from_dict({"nx": 16, "nz": 20, "temporal_substeps": 5,
+                                      "arm_mode": "delay_only"}).to_dict()
+    service("/api/reset", {"config": config})
+    service("/api/advance", {"roundtrips": 1})
+    done = wait_for(service, "/api/state", lambda s: s["status"] == "paused" and s["snapshot"]["roundtrip"] == 1)
+    assert done["snapshot"]["config"]["temporal_substeps"] == 5
+    saved = service("/api/checkpoint", {"label": "Section delay test"})
+    service("/api/reset", {"config": {"nx": 16, "nz": 20}})
+    service("/api/load", {"id": saved["id"]})
+    restored = service("/api/state")
+    assert restored["snapshot"] == done["snapshot"]

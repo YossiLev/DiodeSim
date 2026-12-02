@@ -16,7 +16,7 @@ from .solver import TravelingWaveSolver
 def _write_checkpoint(solver, directory, label):
     ident = uuid.uuid4().hex
     path = Path(directory) / (ident + ".npz")
-    solver.save(path)
+    solver.save(path, compressed=False)
     snap = solver.snapshot()
     info = {"id": ident, "label": label[:100], "created": time.time(),
             "roundtrip": snap["roundtrip"], "config": snap["config"],
@@ -34,12 +34,20 @@ def run_worker(commands, events, config, directory):
     m2, compression = False, 0.0
     last_publish = 0.0
 
-    def publish():
+    def publish(*, graphics=False):
         nonlocal last_publish
-        events.put({"kind": "state", "status": status,
-                    "target_roundtrip": target/solver.config.roundtrip_steps,
-                    "snapshot": solver.snapshot(m2, compression, diagnostics=status != "running")})
-        # Count the interval after snapshot creation, not before its cost.
+        n = solver.config.roundtrip_steps
+        event = {"kind": "state" if graphics or status != "running" else "progress",
+                 "status": status, "target_roundtrip": target/n,
+                 "progress": {"step": solver.step_number,
+                              "roundtrip": solver.step_number//n,
+                              "fractional_roundtrip": solver.step_number/n,
+                              "time_ns": solver.step_number*solver.config.dt_ps/1000}}
+        if graphics or status != "running":
+            event["snapshot"] = solver.snapshot(m2, compression, diagnostics=status != "running")
+        # Progress events carry scalars only: no snapshot construction, queue
+        # serialization of plots, or array copies inside a running round trip.
+        events.put(event)
         last_publish = time.monotonic()
 
     def handle(message):
@@ -130,7 +138,10 @@ def run_worker(commands, events, config, directory):
                 if solver.step_number >= target:
                     status = "paused"
                 now = time.monotonic()
-                if now-last_publish > 2.0 or status == "paused":
+                at_boundary = solver.step_number % solver.config.roundtrip_steps == 0
+                if at_boundary or status == "paused":
+                    publish(graphics=True)
+                elif now-last_publish > 2.0:
                     publish()
             except Exception as exc:
                 status = "error"
@@ -221,7 +232,14 @@ class WorkerSession:
                 continue
             with self.lock:
                 if event["kind"] == "state":
-                    self.latest = event
+                    # A new graph revision is independent of numerical step:
+                    # reset/load/analysis can replace a snapshot at the same step.
+                    self.latest = ({**event, "snapshot_revision": uuid.uuid4().hex}
+                                   if "snapshot" in event else event)
+                elif event["kind"] == "progress":
+                    # Keep the last completed graph frame in server memory.
+                    # The browser receives it only when its revision changes.
+                    self.latest = {**self.latest, **event, "kind": "state"}
                 elif event["kind"] == "failure":
                     self.latest = {**self.latest, "status": "error", "error": event["error"]}
                 elif event["kind"] == "reply" and event["id"] in self.pending:
@@ -229,8 +247,10 @@ class WorkerSession:
                     box.update(event)
                     ready.set()
 
-    def state(self):
+    def state(self, since_snapshot=None):
         with self.lock:
+            if since_snapshot is not None and since_snapshot == self.latest.get("snapshot_revision"):
+                return {k: v for k, v in self.latest.items() if k != "snapshot"}
             return self.latest
 
     def send(self, action, payload=None, wait=True):

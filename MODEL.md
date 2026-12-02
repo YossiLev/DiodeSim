@@ -1,6 +1,6 @@
 # Provisional numerical backend
 
-Solver identifier: `traveling-wave-normalized-3`. This documents exactly what is
+Solver identifier: `traveling-wave-normalized-4`. This documents exactly what is
 implemented so early numerical outputs are not confused with experimental predictions.
 
 ## State and sampling
@@ -10,8 +10,10 @@ One float64 array `carriers[z,x]` holds the shared normalized excited fraction N
 The gain/absorber mask is defined by orientation; the contact transition is rounded
 to whole longitudinal cells and has no artificial Fresnel reflection.
 
-Δz = total chip length / nz; Δt = ng Δz/c. One time step advances each envelope
-by one cell in its propagation direction. Diffraction uses the Fourier multiplier
+Δz = total chip length / nz; Δt = ng Δz/(c K), K=temporal_substeps.
+For K=1 (default), one step advances each envelope by one cell. For K>1,
+material interactions occur at nz section-center planes separated by K exact
+sample delays; each plane's carrier state is still updated at every fine Δt. Diffraction uses the Fourier multiplier
 exp(−i kx² Δz / (2 k₀ neff)). A padded periodic lateral domain has an absorbing
 edge; this is a numerical boundary, not a hard slit in the laboratory cavity.
 Out-of-stripe material has an assumed 3 mm⁻¹ loss and no pump.
@@ -39,7 +41,7 @@ curves; a sweep of voltage currently tests these assumptions, not a calibrated d
 
 Noise has independent PCG64 streams for initialization and for each propagation
 direction, derived through NumPy SeedSequence. Ongoing complex Gaussian increments
-scale with √Δt and √N. Their amplitude is phenomenological, without an absolute
+scale with √(K Δt) and √N (K=1 in the reference scheme). Their amplitude is phenomenological, without an absolute
 spontaneous-emission normalization or a continuum grid-invariance guarantee.
 
 ## External arms
@@ -84,11 +86,21 @@ old direct filter, though the implemented linear operator and delay are preserve
 
 ## Diagnostics
 
-Running updates use lightweight snapshots at most once every two seconds (plus
-control-command updates). Output power is maintained incrementally; no temporal
-FFT, autocorrelation or compression is recomputed in this path. Spatial preview
-maps have at most 160 × 128 display samples, with matching coordinate arrays;
-the solver grid and all propagated fields stay at the requested resolution.
+Within a running round trip, updates contain only scalar progress (step, completed
+and fractional round trips, simulated time), status and target. They construct no
+snapshot and carry no graphical arrays over the worker queue. A boundary graphical
+snapshot is published after each completed round trip; the final/pause boundary
+publishes full analysis. Output power continues to be accumulated by the solver.
+Boundary preview maps have at most 160 × 128 display samples, with matching axes;
+the solver grid and all propagated fields retain the requested resolution.
+
+The server caches the last graphical frame and assigns an opaque revision token.
+The browser polls with `since_snapshot`, so unchanged graph data is omitted rather
+than repeatedly serialized/transferred; scalar updates do not redraw canvases.
+A new connection can fetch the last boundary frame. Unconditional API inspection
+still returns the cached snapshot alongside the separate current scalar progress.
+Intermediate fast boundary frames may be coalesced by polling. Reset/load/paused
+analysis also create revisions, even if the numerical step does not change.
 
 Full spectra, RF, autocorrelation and compression are evaluated when paused or
 explicitly requested while paused, and cached by integration step and compressor
@@ -134,9 +146,10 @@ Relevant model hierarchy references from the physics discussion:
 
 ## Native CPU execution
 
-The optional `c-fftw-cpu-1` engine executes the same discrete model and time grid
-in C, with four OpenMP threads by default for large grids. FFTW3 handles batched
-transverse transforms; NumPy still refills the delayed arm's overlap-save caches.
+The optional `c-fftw-cpu-4` engine executes the same discrete model and time grid
+in C, using up to six OpenMP threads by default for large grids (bounded by the
+reported CPU count). FFTW3 handles transverse transforms; NumPy still refills the
+delayed arm's overlap-save caches.
 The server, temporal analysis, and persistence remain Python. There is no GPU code.
 
 `advance_roundtrips(n_roundtrips=1)` is one engine call for the full requested
@@ -155,3 +168,114 @@ tolerance rather than claiming cross-engine bitwise trajectories. Same-engine
 checkpoint continuation, including partial arm blocks, is tested bitwise. The
 backend and FFTW version are recorded in checkpoint environment metadata; loading
 with a different environment warns without discarding the state.
+
+
+## Optional delay-only arm experiment
+
+Configuration `arm_mode="full"` retains the original operators and mirror loss.
+`arm_mode="delay_only"` bypasses **both temporal phase and amplitude filtering**,
+B/C transforms, and the assumed 0.5% mirror loss. It uses direct circular-buffer
+copies rather than transforming an identity operator. Arm delay buffers have their
+full physical lengths; no FIR center delay is subtracted. Thus external delays
+plus the two diode transits still equal the configured cavity round trip.
+
+The left returning envelope is the stored outgoing envelope exactly. The right
+output is √output_fraction times its delayed envelope; the right returning envelope
+is √(1−output_fraction) times that same envelope. No additional propagation phase
+or free-space diffraction is applied. Diode diffraction and material phase/gain
+updates remain enabled. This is an intentional timing experiment, not a complete
+physical free-space propagation model. Bypassing the filter also removes the
+prototype's lumped optical bandwidth constraint and can change pulse formation.
+
+Both numerical backends implement this mode. The C interface is ABI 4, backend
+`c-fftw-cpu-4`; rebuild the library after updating. The configuration is saved in
+checkpoints; old configurations without the field default to full arms. There is
+no conversion of an existing populated full-arm history into a delay-only run:
+choose the mode before Start new run. Mirror profiles use unchanged outgoing
+fields as proxies in bypass mode; angular/M² transforms are diagnostic only.
+
+
+## Concurrent noise and diode propagation
+
+Profiling the previous C engine at nz=600, nx=32 attributed approximately 52% of
+stepping time to Gaussian sampling/packing, 28% to local carrier/field updates,
+15% to diode FFTs, 5% to noise addition/edge handling, and under 1% to diagnostics
+(delay-only arms, four threads; rounded fractions depend on machine/load).
+
+The optimized engine overlaps independent work. With at least three actual team
+threads, threads 0 and 1 each own one complete PCG64 noise stream; the remaining
+threads update disjoint z-planes and execute the same lateral Fourier multiplier.
+The two field directions at a plane share a small FFTW plan with their original
+separation in memory. Only FFT execution runs concurrently; plan creation happens
+before entering parallel regions. New-array FFTW execution uses disjoint arrays;
+odd lateral counts request unaligned plans to accommodate alternating row alignment.
+
+All old plus/minus samples remain untouched during carrier/plane propagation.
+An explicit barrier ensures every plane has read its neighbors and the noise
+buffers are complete before the fields are replaced. Separate real/imaginary
+noise blocks avoid an intermediate packing pass. Postprocessing reconstructs the
+same complex Gaussian increments, normalizes the FFT, adds noise and damps edges.
+Small grids run serially; one/two-thread teams use sequential work-sharing phases.
+
+No physical term, diagnostic accumulation, random draw, spatial cell or time step
+is omitted. The compiler uses `-fno-math-errno` because the solver does not inspect
+libm errno; fast-math/reassociation/finite-only assumptions are not enabled, and
+explicit non-finite checks remain active. The equations and checkpoint format are
+unchanged. A backend/environment revision records possible FFT evaluation-order
+differences from prior binaries. Tests verify numerical reference agreement,
+RNG-state identity, bitwise same-version checkpoint replay and identical results
+across tested thread counts, including odd lateral FFT sizes.
+
+
+## Independent temporal sampling and material sections (experimental)
+
+Let M=nz and K=temporal_substeps (integer 1..64). The time step is ng*L/(c*M*K).
+The field at each material plane is mapped through the local complex-gain factor
+and a lateral Fourier diffraction step over Δz=L/M. Incoming fields use the
+upstream plane's output K fine samples earlier. The carrier equation uses the
+latest local fields and advances by Δt, as in the reference scheme. Histories
+`plus_history` / `minus_history` have shape [K,M,nx] for K>1; p/m remain the latest
+[M,nx] plane fields used in diagnostics. For K=1 histories are empty and the
+original recurrence is retained. This is an approximate thin-section/delay split,
+not substepping of all fine spatial interaction cells.
+
+The two facet half-section transits contribute K samples per arm visit. Reading
+outgoing plane fields on the next discrete step already accounts for one; arm
+storage includes K-1 additional samples beyond the external delay. Thus the
+physical roundtrip delay is exactly
+
+    2*(M-1)*K + (Dleft+K) + (Dright+K) = 2*M*K + Dleft+Dright.
+
+FIR center-delay subtraction is unchanged. Impulse tests verify return at exactly
+the configured roundtrip step for K=1/2/5/10. Analytic linear-medium tests verify
+the full complex gain/phase and Fourier-mode diffraction over the chip. Noise
+variance per section is weighted by K, compensating fewer injection planes at a
+fixed fine temporal interval. The numerical edge factor is raised to K for the
+same attenuation per transit. Noise normalization is still phenomenological;
+this does not establish continuum grid-invariant semiconductor noise physics.
+
+For fixed lateral resolution, reference work scales like Nt*M with M proportional
+to Nt as Δt is refined: roughly O(Nt^2). Delayed sections permit fixed M and O(Nt*M)
+work (including the common nx*log(nx) diffraction factor). This is the diode
+stepping bound; arm filtering and final temporal diagnostics retain their own FFT
+costs. Delay memory still
+scales with the retained temporal samples. Reducing M changes spatial accuracy;
+fast timing alone is not validation. Published characteristic/delay-algebraic
+section methods motivate this direction:
+https://www.nature.com/articles/s41598-018-38183-1
+Our lumped coefficient/exponential/Fourier split is a separate approximation;
+the cited semiconductor quantum-dot material model is not implemented here.
+
+A controlled nonlinear 10-ps single-pass test gives output-intensity trace L2
+errors relative to 600×1 of 0.136% (300×2), 0.271% (200×3), 0.541% (120×5),
+and 1.212% (60×10), all at matching Δt≈0.09729 ps. These numbers validate only that
+fixture, not long-term startup, collision stability, high chirp, narrower pulses,
+or transverse modes. `scripts/check_section_convergence.py` reproduces it.
+The original K=1 remains the default and a reference for further refinement.
+
+Schema-3/version-4 checkpoints preserve the histories and ring phase through the
+absolute step number. Old v2/v3 data default to K=1 and require no fabricated
+section histories. New restores validate shape/dtype/finiteness and ensure C
+contiguity; array ownership is retained without an unconditional extra copy.
+Application checkpoints use ZIP_STORED NPZ (larger files, no compression latency);
+compressed NPZ remains supported for reading and explicit Python save calls.

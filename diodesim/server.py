@@ -11,7 +11,7 @@ from pathlib import Path
 import re
 import tempfile
 import threading
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from .config import Configuration
 from .worker import WorkerSession, run_worker, sweep_worker
@@ -130,7 +130,10 @@ class Handler(BaseHTTPRequestHandler):
         try:
             path = unquote(urlsplit(self.path).path)
             if path == "/api/state":
-                return self.json(self.app.run.state())
+                since = parse_qs(urlsplit(self.path).query).get("since_snapshot", [None])[0]
+                if since is not None and len(since) > 100:
+                    raise ValueError("Invalid snapshot revision")
+                return self.json(self.app.run.state(since_snapshot=since))
             if path == "/api/defaults":
                 return self.json({"config": Configuration().to_dict(), "derived": Configuration().derived()})
             if path == "/api/runs":

@@ -96,3 +96,25 @@ def test_rejects_invalid_roundtrip_increments(monkeypatch, value):
     solver = make(monkeypatch, "python")
     with pytest.raises(ValueError, match="n_roundtrips"):
         solver.advance_roundtrips(value)
+
+
+@pytest.mark.parametrize("nx", [31, 32])
+@pytest.mark.parametrize("threads", [2, 3, 4, 6])
+def test_pipeline_is_bitwise_independent_of_thread_count(monkeypatch, nx, threads):
+    serial = make(monkeypatch, "c", nz=240, nx=nx)
+    threaded = make(monkeypatch, "c", nz=240, nx=nx)
+    monkeypatch.setenv("DIODESIM_THREADS", "1")
+    serial.advance(257)
+    monkeypatch.setenv("DIODESIM_THREADS", str(threads))
+    threaded.advance(257)
+    for name in ("plus", "minus", "carriers", "output", "last_fields", "moment_sums"):
+        np.testing.assert_array_equal(getattr(serial, name), getattr(threaded, name), err_msg=name)
+    assert serial.rng_plus.bit_generator.state == threaded.rng_plus.bit_generator.state
+    assert serial.rng_minus.bit_generator.state == threaded.rng_minus.bit_generator.state
+
+
+def test_native_optimized_math_keeps_overflow_detection(monkeypatch):
+    solver = make(monkeypatch, "c")
+    solver.plus[:] = 1e308
+    with pytest.raises(FloatingPointError, match="overflow"):
+        solver.advance(1)

@@ -67,7 +67,10 @@ The generated binary is not committed. No additional Python packages are needed.
 
 Use `DIODESIM_BACKEND=c` to require the compiled engine and report an error if it
 is unavailable; `DIODESIM_BACKEND=python` selects the reference implementation.
-`DIODESIM_THREADS` selects 1–32 threads (default 4); small grids run serially.
+`DIODESIM_THREADS` selects 1–32 threads (default: up to 6, limited by the reported
+CPU count); small grids run serially. On large grids, two threads generate the
+independent noise streams while the remaining threads update and diffract diode
+planes. Four or six threads are good starting points on this six-core machine.
 
 ```bash
 DIODESIM_BACKEND=c python -m diodesim
@@ -80,7 +83,7 @@ round trip and services progress/control callbacks every 64 completed steps, so
 Pause is acknowledged during the calculation and stops at the round-trip boundary.
 Sweeps retain their existing 64-step control chunks using the same C engine.
 
-Measured here with Python 3.12.3, NumPy 2.5.5, FFTW 3.3.10 and four threads:
+Earlier engine measurements with Python 3.12.3, NumPy 2.5.5, FFTW 3.3.10 and four threads (before the pipelined engine below):
 
 | Calculation | Python | C |
 | --- | ---: | ---: |
@@ -94,6 +97,111 @@ the fine-grid complete-round-trip number is an actual run, not an extrapolation.
 Native/reference results agree within floating-point tolerance; checkpoint replay
 is bitwise exact on the same tested backend/environment. Switching backend or
 FFT/NumPy version can change roundoff and is reported on checkpoint load.
+
+## Delay-only arm speed test
+
+In **Experiment setup → External arms → External-arm calculation**, select
+**Speed test: delay and output coupling only**, set longitudinal cells to **600**
+(Δt ≈ 0.09729 ps for the default chip), then click **Start new run**. The active
+mode is reported in the overview notice and saved in configurations/checkpoints.
+The full optical model remains the default. Continue preserves the current mode.
+
+This test bypasses arm GDD, the lumped spectral-amplitude filter, both B/C maps,
+and mirror loss. Each complex lateral field returns exactly after its original
+arm delay. The right return still extracts the configured output power fraction.
+Diode diffraction, gain/absorber dynamics, phase response and noise are unchanged.
+Mirror diagnostic proxies simply show the outgoing fields in this mode; output
+far-field and M² diagnostics still require transverse FFTs.
+
+```bash
+source .venv/bin/activate
+python -m diodesim.build_native
+DIODESIM_BACKEND=c python -m diodesim
+# Independent timing, without starting the server:
+python scripts/benchmark_engine.py --nz 600 --nx 32 --arm-mode delay_only
+```
+
+The optimized engine runs noise sampling concurrently with carrier/field updates
+and row-wise diffraction. At nz=600, nx=32 (Δt ≈ 0.09729 ps), completed round-trip
+tests took **21.11 s with delay-only arms** and **21.32 s with full arms**, using
+six threads. Earlier runs used about 38 seconds with four threads. Matching
+1,024-step tests improved from 0.861 s to 0.544 s at four threads, and 0.448 s at
+six threads (medians of three tests). A completed nz=1200, nx=32 delay-only RT
+(Δt ≈ 0.04864 ps, 95,615 steps) took **89.54 s** with six threads.
+These are engine timings without full snapshot analysis; speed depends on hardware/load and does not make long runs
+instantaneous. At 21.11 seconds/RT, 1,000 RT extrapolates to about 5.9 hours;
+1,000 RT were not run. Arm bypass itself still makes little difference.
+
+Rebuild the C library and restart the server after updating. The new backend is
+`c-fftw-cpu-4` (ABI 4). The earlier pipelined-engine timings above used the
+reference single-sample section scheme; the optional section-delay algorithm below
+can reduce work further. Existing checkpoint states load with an environment
+warning. Same-version checkpoint continuation remains bitwise reproducible in the
+tested environment.
+
+The one-cell-per-time-step diode scheme performs about 918 million material-cell
+updates per RT at this grid. Halving Δt doubles both diode cells and time steps,
+roughly quadrupling the work. The next major targets are the diode algorithm,
+separating temporal and longitudinal resolution where justified, and GPU execution.
+
+## Experimental section delays: lower time-resolution scaling cost
+
+The reference scheme (`temporal_substeps=1`, default) ties every material cell to
+one time sample. It needs roughly four times the work when Δt is halved, because
+both spatial cell count and time samples double. The optional delayed-section
+scheme keeps a fixed number of material planes, retaining fine temporal histories
+between them. Its diode stepping work grows approximately linearly with time-sample count **at a
+fixed material grid**. This changes the longitudinal numerical approximation and
+requires spatial convergence checks; it does not make a coarse grid equivalent to
+an arbitrarily fine one.
+
+After restarting, use **Experiment setup → Numerical**:
+
+| Setting | ~0.1 ps test | ~0.05 ps test |
+| --- | ---: | ---: |
+| Lateral cells | 32 | 32 |
+| Longitudinal material sections | 120 | 120 |
+| Time samples per section transit | 5 | 10 |
+| Actual Δt, default chip | 0.09729 ps | 0.04864 ps |
+
+Click **Start new run**. Continue preserves the existing scheme. The overview
+prominently identifies experimental section delays. Keep the same Δt while refining
+sections, e.g. 120×5 → 200×3 → 300×2 → 600×1. Fine temporal samples are retained;
+carrier/gain/phase/diffraction interactions are lumped at the material planes.
+
+Completed-RT measurements on this machine (six threads, snapshots excluded):
+
+| Δt | Reference grid, time | Delayed sections, time |
+| --- | --- | --- |
+| 0.09729 ps | 600 sections × 1: 21.1 s | 120 × 5: **4.67 s** |
+| 0.04864 ps | 1200 sections × 1: 89.5 s | 120 × 10: **9.29 s** |
+
+The corresponding 120×5 run with full arm optics took **5.09 s**. These compare
+different material resolutions at matching temporal resolution. They are not
+claims of identical long-term laser dynamics. A deterministic 10-ps nonlinear
+single-pass check differed from 600×1 by 0.54% in output-intensity trace L2 at
+120×5; refinement to 300×2 reduced that error to 0.14%. Exact delay and linear
+complex gain/diffraction tests also pass. Long-run collision/mode-locking and
+material-grid convergence still need validation for each operating point.
+
+```bash
+.venv/bin/python scripts/benchmark_engine.py --nz 120 --temporal-substeps 5 --arm-mode full
+.venv/bin/python scripts/check_section_convergence.py
+```
+
+The approach is inspired by the separation of spatial sections and temporal
+sampling in [published delay-algebraic laser modeling](https://www.nature.com/articles/s41598-018-38183-1).
+This prototype uses its own lumped complex-gain/Fourier split; it does not reproduce
+that paper's quantum-dot material equations or claim its validated accuracy.
+
+Checkpoints now include section histories (schema 3, solver version 4). The
+application writes uncompressed NPZ for lower latency; files are larger. A measured
+50.6 MB stored checkpoint loaded in 0.034 s versus 0.176 s for its 36.0 MB compressed
+version; saving took 0.043 s versus 1.139 s. These are storage timings, excluding
+final graphical analysis and browser rendering. Python users can retain compressed
+storage with `solver.save(path, compressed=True)`. Restore also skips generating
+fields that will immediately be replaced and avoids redundant array copies. Both
+storage forms, and old v2/v3 checkpoints, load without pickle.
 
 ## First run
 
@@ -115,8 +223,9 @@ dispersion histories, accumulated diagnostic moments, integration step, and all
 random-generator states. Exact replay is tested on the same backend and numerical
 environment; bitwise equivalence across different NumPy/FFT versions or future
 CPU/GPU backends is not promised. Version-2 checkpoints can be imported into the
-optimized version-3 solver, with a roundoff/replay warning. Other incompatible
-solver checkpoint versions are rejected.
+current version-4 solver, with a roundoff/replay warning. Version-3 checkpoints
+are also accepted with their reference settings. Other incompatible solver
+checkpoint versions are rejected.
 
 Setup edits are a **draft** and do not silently modify an existing run. Diode
 orientation can be reversed before starting a new run. Physical left/right facet
@@ -143,11 +252,22 @@ planes require the actual optical prescription.
 
 ## Numerical model and limits
 
-During a run, the worker sends lightweight previews about every two seconds.
+During a round trip, the worker sends only scalar round-trip/time progress about
+once every two seconds (plus control acknowledgements). It constructs no graphical
+snapshot during those updates. A graphical frame is published at each completed
+round trip, and a final frame with full temporal analysis when the requested
+increment finishes or a manual pause reaches its boundary. Fast round trips may
+be coalesced by the browser's one-second polling interval.
+
+The browser sends its `snapshot_revision` as `/api/state?since_snapshot=...`;
+unchanged graphical data is omitted entirely from the response and the browser
+keeps its old plots without redrawing them. An initial connection retrieves the
+latest cached graph frame once. Plain `/api/state` remains a complete inspection
+endpoint; its snapshot may lag the separate live `progress` values while running.
 Heavy temporal diagnostics (spectra, autocorrelation, external compression) refresh
-when paused and are then cached. The Diagnostics view identifies the round trip
-of its cached analysis. Running maps are downsampled for display only; paused maps,
-checkpoints and the numerical grid keep full resolution.
+when paused and are then cached. The Diagnostics view identifies their original
+analysis round trip. Running boundary maps are downsampled for display only;
+paused maps, checkpoints and the numerical grid keep full resolution.
 
 External-arm dispersion uses buffered overlap-save FFT convolution, without adding
 physical delay. Pending filter blocks are included in checkpoints. No extra Python

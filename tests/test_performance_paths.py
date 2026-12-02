@@ -105,7 +105,7 @@ def test_imports_version_two_checkpoints_and_preserves_new_cache(tmp_path):
     solver.save(path)
     with np.load(path, allow_pickle=False) as archive:
         values = {k: archive[k].copy() for k in archive.files
-                  if k not in ("left_cache", "right_cache", "output_power")}
+                  if k not in ("left_cache", "right_cache", "output_power", "plus_history", "minus_history")}
     meta = json.loads(str(values["metadata"]))
     meta["schema"], meta["solver"] = 1, "traveling-wave-normalized-2"
     for side in ("left", "right"):

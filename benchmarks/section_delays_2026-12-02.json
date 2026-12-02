@@ -1,0 +1,120 @@
+{
+  "purpose": "Timing and validation of optional delayed-section numerical approximation",
+  "section_runtime": [
+    {
+      "environment": {
+        "numpy": "2.5.5",
+        "python": "3.12.3",
+        "backend": "c-fftw-cpu-4",
+        "precision": "complex128/float64",
+        "fftw": "fftw-3.3.10-sse2-avx"
+      },
+      "nx": 32,
+      "nz": 120,
+      "threads": 6,
+      "n_roundtrips": 1,
+      "arm_mode": "delay_only",
+      "temporal_substeps": 5,
+      "dt_ps": 0.09728952776612768,
+      "steps": 47807,
+      "seconds": 4.674785101786256,
+      "roundtrip_timing_estimated": false,
+      "seconds_per_roundtrip": 4.674785101786256,
+      "final_energy_au": 0.011523439067799878
+    },
+    {
+      "environment": {
+        "numpy": "2.5.5",
+        "python": "3.12.3",
+        "backend": "c-fftw-cpu-4",
+        "precision": "complex128/float64",
+        "fftw": "fftw-3.3.10-sse2-avx"
+      },
+      "nx": 32,
+      "nz": 120,
+      "threads": 6,
+      "n_roundtrips": 1,
+      "arm_mode": "delay_only",
+      "temporal_substeps": 10,
+      "dt_ps": 0.04864476388306384,
+      "steps": 95615,
+      "seconds": 9.288803025148809,
+      "roundtrip_timing_estimated": false,
+      "seconds_per_roundtrip": 9.288803025148809,
+      "final_energy_au": 0.011575924385911566
+    },
+    {
+      "environment": {
+        "numpy": "2.5.5",
+        "python": "3.12.3",
+        "backend": "c-fftw-cpu-4",
+        "precision": "complex128/float64",
+        "fftw": "fftw-3.3.10-sse2-avx"
+      },
+      "nx": 32,
+      "nz": 120,
+      "threads": 6,
+      "n_roundtrips": 1,
+      "arm_mode": "full",
+      "temporal_substeps": 5,
+      "dt_ps": 0.09728952776612768,
+      "steps": 47807,
+      "seconds": 5.09245083713904,
+      "roundtrip_timing_estimated": false,
+      "seconds_per_roundtrip": 5.09245083713904,
+      "final_energy_au": 0.009961137114576699
+    }
+  ],
+  "nonlinear_single_pass": [
+    {
+      "nz": 600,
+      "substeps": 1,
+      "relative_trace_error": 0.0,
+      "energy": 394.314393504269,
+      "seconds": 0.6346242628060281
+    },
+    {
+      "nz": 300,
+      "substeps": 2,
+      "relative_trace_error": 0.0013554324140265916,
+      "energy": 393.79763132161577,
+      "seconds": 0.3520189840346575
+    },
+    {
+      "nz": 200,
+      "substeps": 3,
+      "relative_trace_error": 0.0027085182088907533,
+      "energy": 393.28172398970423,
+      "seconds": 0.21688717091456056
+    },
+    {
+      "nz": 120,
+      "substeps": 5,
+      "relative_trace_error": 0.005407702796067588,
+      "energy": 392.25245586925166,
+      "seconds": 0.13960050931200385
+    },
+    {
+      "nz": 60,
+      "substeps": 10,
+      "relative_trace_error": 0.01211552338403476,
+      "energy": 389.693930617628,
+      "seconds": 0.0848245588131249
+    }
+  ],
+  "checkpoint_io": [
+    {
+      "compressed": true,
+      "save_seconds": 1.1386328497901559,
+      "load_seconds": 0.17609236482530832,
+      "size_mb": 36.016325
+    },
+    {
+      "compressed": false,
+      "save_seconds": 0.04287867993116379,
+      "load_seconds": 0.033957680221647024,
+      "size_mb": 50.564826
+    }
+  ],
+  "limitations": "Different material resolutions; single-pass convergence does not validate long-term mode locking."
+}

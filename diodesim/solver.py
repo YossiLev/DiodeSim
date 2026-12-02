@@ -14,7 +14,7 @@ import numpy as np
 from .config import Configuration
 from . import native_backend
 
-SOLVER_VERSION = "traveling-wave-normalized-3"
+SOLVER_VERSION = "traveling-wave-normalized-4"
 CHANNELS = ["left_mirror", "right_mirror", "left_in", "left_out", "right_in",
             "right_out", "output_near", "output_far"]
 
@@ -68,8 +68,9 @@ def m2_from_moments(moments):
 
 
 class DelayArm:
-    def __init__(self, delay, nx, transfer, kernel=None):
-        self.kernel = np.array([1.0], dtype=complex) if kernel is None else kernel
+    def __init__(self, delay, nx, transfer, kernel=None, *, delay_only=False):
+        self.delay_only = delay_only
+        self.kernel = np.array([1.0], dtype=complex) if delay_only or kernel is None else kernel
         self.history = np.zeros((len(self.kernel), nx), dtype=complex)
         # A symmetric FIR adds its center delay; remove it from pure storage delay.
         self.buffer = np.zeros((delay - len(self.kernel)//2, nx), dtype=complex)
@@ -82,7 +83,7 @@ class DelayArm:
         self.cache = np.zeros((self.block_size, nx), dtype=complex)
         self.cache_index = self.block_size
         self.fft_size = 1 << (len(self.kernel)-1+self.block_size-1).bit_length()
-        self.kernel_fft = np.fft.fft(self.kernel, n=self.fft_size)[:, None]
+        self.kernel_fft = None if delay_only else np.fft.fft(self.kernel, n=self.fft_size)[:, None]
 
     def _refill(self):
         """Overlap-save linear convolution, with no periodic block boundary seam."""
@@ -101,6 +102,11 @@ class DelayArm:
         self.cache_index = 0
 
     def step(self, incoming):
+        if self.delay_only:
+            result = self.buffer[self.index].copy()
+            self.buffer[self.index] = incoming
+            self.index = (self.index+1) % len(self.buffer)
+            return result
         if self.cache_index == self.block_size:
             self._refill()
         if len(self.kernel) > 1:
@@ -114,13 +120,13 @@ class DelayArm:
 
 
 class TravelingWaveSolver:
-    def __init__(self, config):
+    def __init__(self, config, *, _restoring=False):
         self.config = config
         self._native = native_backend.load_library()
         self.environment = {"numpy": np.__version__, "python": platform.python_version(),
                             "backend": "numpy-cpu", "precision": "complex128/float64"}
         if self._native is not None:
-            self.environment["backend"] = "c-fftw-cpu-1"
+            self.environment["backend"] = "c-fftw-cpu-4"
             self.environment["fftw"] = self._native.diodesim_fftw_version().decode()
         self.replay_warning = None
         c = config
@@ -133,11 +139,22 @@ class TravelingWaveSolver:
         self.stripe = (np.abs(self.x_um) < c.stripe_width_um/2).astype(float)
         # A padded absorbing numerical boundary, not an extra intracavity slit.
         edge = np.maximum(0, (np.abs(self.x_um)-.42*c.window_width_um)/(.08*c.window_width_um))
-        self.edge = np.exp(-.2 * edge**4)
+        self.edge = np.exp(-.2 * edge**4 * c.temporal_substeps)
         seeds = np.random.SeedSequence(c.seed).spawn(3)
         self.rng_initial, self.rng_plus, self.rng_minus = [np.random.default_rng(s) for s in seeds]
-        self.plus = self._noise(self.rng_initial, (c.nz, c.nx)) * c.noise_amplitude
-        self.minus = self._noise(self.rng_initial, (c.nz, c.nx)) * c.noise_amplitude
+        shape = (c.nz, c.nx)
+        self.plus = np.empty(shape, dtype=complex) if _restoring else self._noise(self.rng_initial, shape)*c.noise_amplitude
+        self.minus = np.empty(shape, dtype=complex) if _restoring else self._noise(self.rng_initial, shape)*c.noise_amplitude
+        # Section histories retain fine temporal samples without updating every
+        # fine spatial sample. Entry q reads the field from K time steps ago.
+        history_shape = (c.temporal_substeps if c.temporal_substeps > 1 else 0, c.nz, c.nx)
+        self.plus_history = np.empty(history_shape, dtype=complex)
+        self.minus_history = np.empty(history_shape, dtype=complex)
+        if not _restoring and c.temporal_substeps > 1:
+            self.plus_history[:] = self._noise(self.rng_initial, history_shape)*c.noise_amplitude
+            self.minus_history[:] = self._noise(self.rng_initial, history_shape)*c.noise_amplitude
+            self.plus_history[-1] = self.plus
+            self.minus_history[-1] = self.minus
         self.carriers = np.where(self.gain_mask[:, None], self.pump, 0.0) * np.ones((1, c.nx))
         self.carriers *= self.stripe
         wavelength_m = c.wavelength_nm * 1e-9
@@ -146,12 +163,19 @@ class TravelingWaveSolver:
         self.diffract = np.exp(-1j*self.kx**2*(c.length_mm/c.nz*1e-3)
                                / (2*self.kvac*c.effective_index))
         left_steps, right_steps = c.delay_steps
-        omega = 2*np.pi*np.fft.fftfreq(c.filter_taps, d=c.dt_ps)
-        response = np.exp(-.5*(omega/(2*np.pi*c.filter_bandwidth_thz))**2
-                          - .5j*c.grating_gdd_ps2*omega**2)
-        kernel = np.fft.fftshift(np.fft.ifft(response))
-        self.left = DelayArm(left_steps, c.nx, self.arm_transfer(c.left_b_m), kernel)
-        self.right = DelayArm(right_steps, c.nx, self.arm_transfer(c.right_b_m))
+        bypass = c.arm_mode == "delay_only"
+        if bypass:
+            kernel = None
+        else:
+            omega = 2*np.pi*np.fft.fftfreq(c.filter_taps, d=c.dt_ps)
+            response = np.exp(-.5*(omega/(2*np.pi*c.filter_bandwidth_thz))**2
+                              - .5j*c.grating_gdd_ps2*omega**2)
+            kernel = np.fft.fftshift(np.fft.ifft(response))
+        # Material planes lie at section centers. The extra K-1 samples in
+        # each arm represent the two half-section transits at that chip facet.
+        entry_delay = c.temporal_substeps-1
+        self.left = DelayArm(left_steps+entry_delay, c.nx, self.arm_transfer(c.left_b_m), kernel, delay_only=bypass)
+        self.right = DelayArm(right_steps+entry_delay, c.nx, self.arm_transfer(c.right_b_m), delay_only=bypass)
         self.step_number = 0
         self.output = np.zeros((c.roundtrip_steps, c.nx), dtype=complex)
         self.profiles = np.zeros((len(CHANNELS), c.nx))
@@ -173,6 +197,8 @@ class TravelingWaveSolver:
         return (rng.standard_normal(shape) + 1j*rng.standard_normal(shape)) / np.sqrt(2)
 
     def arm_transfer(self, b_m):
+        if self.config.arm_mode == "delay_only":
+            return np.ones(self.config.nx, dtype=complex)
         return np.exp(-1j*self.kx**2*b_m/(2*self.kvac))
 
     def arm_field(self, e, b_m, c_inv_m):
@@ -180,6 +206,8 @@ class TravelingWaveSolver:
 
         This is not a general ABCD map; UI and documentation expose that limit.
         """
+        if self.config.arm_mode == "delay_only":
+            return e.copy()
         return np.fft.ifft(np.fft.fft(e)*self.arm_transfer(b_m)) * np.exp(
             .5j*self.kvac*c_inv_m*(self.x_um*1e-6)**2)
 
@@ -213,11 +241,13 @@ class TravelingWaveSolver:
             left_in = self.left.step(left_out)
             right_before_coupler = self.right.step(right_out)
             # C phase is separate from the B transfer inside each delay arm.
-            left_in *= np.exp(.5j*self.kvac*c.left_c_inv_m*(self.x_um*1e-6)**2)
-            right_before_coupler *= np.exp(.5j*self.kvac*c.right_c_inv_m*(self.x_um*1e-6)**2)
-            left_in *= math.sqrt(.995)
+            if c.arm_mode == "full":
+                left_in *= np.exp(.5j*self.kvac*c.left_c_inv_m*(self.x_um*1e-6)**2)
+                right_before_coupler *= np.exp(.5j*self.kvac*c.right_c_inv_m*(self.x_um*1e-6)**2)
+            reflectivity = .995 if c.arm_mode == "full" else 1.0
+            left_in *= math.sqrt(reflectivity)
             output = math.sqrt(c.output_fraction) * right_before_coupler
-            right_in = math.sqrt((1-c.output_fraction)*.995) * right_before_coupler
+            right_in = math.sqrt((1-c.output_fraction)*reflectivity) * right_before_coupler
             intensity = np.abs(self.plus)**2 + np.abs(self.minus)**2
             stim = intensity/sat
             # Exact frozen-field solution of local population equation.
@@ -233,19 +263,25 @@ class TravelingWaveSolver:
             # Out-of-stripe material is lossy; actual guiding/cladding is unknown.
             local_gain -= (1-self.stripe)*3.0
             factor = np.exp(.5*dz*(local_gain - 1j*alpha*local_gain))
-            self.plus[1:] = self.plus[:-1]
+            head = self.step_number % c.temporal_substeps
+            source_plus = self.plus_history[head] if c.temporal_substeps > 1 else self.plus
+            source_minus = self.minus_history[head] if c.temporal_substeps > 1 else self.minus
+            self.plus[1:] = source_plus[:-1]
             self.plus[0] = left_in
-            self.minus[:-1] = self.minus[1:]
+            self.minus[:-1] = source_minus[1:]
             self.minus[-1] = right_in
             self.plus *= factor
             self.minus *= factor
             self.plus = np.fft.ifft(np.fft.fft(self.plus, axis=1)*self.diffract, axis=1)
             self.minus = np.fft.ifft(np.fft.fft(self.minus, axis=1)*self.diffract, axis=1)
-            noise_scale = c.noise_amplitude*np.sqrt(dt)*np.sqrt(self.carriers)*self.stripe
+            noise_scale = c.noise_amplitude*np.sqrt(dt*c.temporal_substeps)*np.sqrt(self.carriers)*self.stripe
             self.plus += noise_scale*self._noise(self.rng_plus, self.plus.shape)
             self.minus += noise_scale*self._noise(self.rng_minus, self.minus.shape)
             self.plus *= self.edge
             self.minus *= self.edge
+            if c.temporal_substeps > 1:
+                self.plus_history[head] = self.plus
+                self.minus_history[head] = self.minus
             self.output[self.step_number % len(self.output)] = output
             self.output_power[self.step_number % len(self.output)] = np.sum(np.abs(output)**2)
             # Mirror channels are explicitly symmetric-arm midpoint proxies.
@@ -367,10 +403,10 @@ class TravelingWaveSolver:
             "channels": channels,
         }
 
-    def save(self, path):
+    def save(self, path, *, compressed=True):
         arrays = {name: getattr(self, name) for name in
-                  ["plus", "minus", "carriers", "output", "output_power", "profiles", "profile_sums", "last_fields", "moment_sums", "moments"]}
-        metadata = {"solver": SOLVER_VERSION, "schema": 2, "config": self.config.to_dict(),
+                  ["plus", "minus", "carriers", "output", "output_power", "profiles", "profile_sums", "last_fields", "moment_sums", "moments", "plus_history", "minus_history"]}
+        metadata = {"solver": SOLVER_VERSION, "schema": 3, "config": self.config.to_dict(),
                     "environment": self.environment,
                     "step_number": self.step_number, "history": self.history, "rng": {}, "arms": {}}
         for name in ["initial", "plus", "minus"]:
@@ -386,7 +422,7 @@ class TravelingWaveSolver:
         path = Path(path)
         temp = path.with_suffix(".tmp")
         with temp.open("wb") as stream:
-            np.savez_compressed(stream, **arrays)
+            (np.savez_compressed if compressed else np.savez)(stream, **arrays)
         temp.replace(path)
 
     @classmethod
@@ -395,25 +431,31 @@ class TravelingWaveSolver:
         with zipfile.ZipFile(path) as archive:
             if sum(i.file_size for i in archive.infolist()) > 900_000_000:
                 raise ValueError("Checkpoint is too large")
-            if len(archive.infolist()) not in (14, 17):
+            if len(archive.infolist()) not in (14, 17, 19):
                 raise ValueError("Unexpected checkpoint structure")
         with np.load(path, allow_pickle=False) as data:
             meta = json.loads(str(data["metadata"]))
             legacy = meta.get("schema") == 1 and meta.get("solver") == "traveling-wave-normalized-2"
-            if not legacy and (meta.get("schema") != 2 or meta.get("solver") != SOLVER_VERSION):
+            previous = meta.get("schema") == 2 and meta.get("solver") == "traveling-wave-normalized-3"
+            if not legacy and not previous and (meta.get("schema") != 3 or meta.get("solver") != SOLVER_VERSION):
                 raise ValueError("Checkpoint solver version is incompatible")
-            solver = cls(Configuration.from_dict(meta["config"]))
+            config = Configuration.from_dict(meta["config"])
+            if (legacy or previous) and config.temporal_substeps != 1:
+                raise ValueError("Old checkpoint cannot contain section-delay histories")
+            solver = cls(config, _restoring=True)
             if meta.get("environment") != solver.environment:
                 solver.replay_warning = "Checkpoint environment differs; bitwise replay is not guaranteed. Saved: " + json.dumps(meta.get("environment"))
             if legacy:
                 solver.replay_warning = (solver.replay_warning or "") + " Imported version-2 checkpoint. FFT filtering changes floating-point evaluation order; continuation is not bitwise-identical to the old solver."
             names = ["plus", "minus", "carriers", "output", "profiles", "profile_sums", "last_fields", "moment_sums", "moments"]
+            if not legacy and not previous:
+                names += ["plus_history", "minus_history"]
             for name in names + ([] if legacy else ["output_power"]):
                 value = data[name]
                 expected = getattr(solver, name)
                 if value.shape != expected.shape or value.dtype != expected.dtype or not np.isfinite(value).all():
                     raise ValueError(f"Invalid checkpoint array: {name}")
-                setattr(solver, name, value.copy())
+                setattr(solver, name, np.ascontiguousarray(value))
             if legacy:
                 solver.output_power[:] = np.sum(np.abs(solver.output)**2, axis=1)
             if not isinstance(meta["step_number"], int) or meta["step_number"] < 0:
@@ -431,7 +473,7 @@ class TravelingWaveSolver:
                     value = data[name+"_"+suffix]
                     if value.shape != getattr(arm, suffix).shape or value.dtype != complex or not np.isfinite(value).all():
                         raise ValueError("Invalid arm buffer")
-                    setattr(arm, suffix, value.copy())
+                    setattr(arm, suffix, np.ascontiguousarray(value))
                 for key, bound in [("index", len(arm.buffer)), ("hindex", len(arm.history))]:
                     index = meta["arms"][name][key]
                     if not isinstance(index, int) or not 0 <= index < bound:

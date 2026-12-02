@@ -1,0 +1,39 @@
+// Optional: node tests/client_progress.js
+// Exercise the client's real polling/render code with a mocked HTTP response.
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+const source = fs.readFileSync("diodesim/web/app.js", "utf8");
+const elements = new Map();
+const paths = [];
+let draws = 0;
+const first = {step:0, fractional_roundtrip:0, time_ns:0};
+const last = {step:100, fractional_roundtrip:1, time_ns:4.65};
+const responses = [
+  {status:"running", snapshot_revision:"a", snapshot:first, progress:first, target_roundtrip:1},
+  {status:"running", snapshot_revision:"a", progress:{step:64, fractional_roundtrip:.64, time_ns:3}, target_roundtrip:1},
+  {status:"paused", snapshot_revision:"b", snapshot:last, progress:last, target_roundtrip:1}
+];
+const context = vm.createContext({
+  api:async path => {paths.push(path);return responses.shift();},
+  $:id => {if(!elements.has(id))elements.set(id, {});return elements.get(id);},
+  fmt:value => String(value), message:() => {},
+  render:() => {draws++;}, encodeURIComponent,
+});
+vm.runInContext("let state; let busy=false;"+
+  source.slice(source.indexOf("function renderProgress()"), source.indexOf("function render(){"))+
+  source.slice(source.indexOf("async function refreshState()"), source.indexOf("async function refreshRuns()")), context);
+(async () => {
+  await vm.runInContext("refreshState()", context);
+  assert.equal(draws, 1);
+  await vm.runInContext("refreshState()", context);
+  assert.equal(draws, 1, "Numeric update must not redraw graphs");
+  assert.equal(vm.runInContext("state.snapshot.step", context), 0);
+  assert.equal(vm.runInContext("state.progress.step", context), 64);
+  assert.match(elements.get("run-position").textContent, /RT 0.64.*3 ns/);
+  await vm.runInContext("refreshState()", context);
+  assert.equal(draws, 2, "Final snapshot must redraw graphs");
+  assert.equal(vm.runInContext("state.snapshot.step", context), 100);
+  assert.deepEqual(paths, ["/api/state", "/api/state?since_snapshot=a", "/api/state?since_snapshot=a"]);
+  console.log("Client numeric progress / graphical revision checks passed");
+})().catch(error => {console.error(error);process.exitCode=1;});

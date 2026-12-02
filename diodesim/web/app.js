@@ -6,6 +6,23 @@ let defaults, draft, state, saved = [], comparison = null, polling = false, busy
 let fixedMapPeak = null, studyState = null;
 const titles = {overview:"Cavity overview",diode:"Inside the diode",diagnostics:"Output diagnostics",setup:"Experiment setup",studies:"Sweeps & comparison"};
 
+// This browser preference is independent of simulation configuration/checkpoints.
+const textPreferenceKey = "diodesim.largeText";
+let textScale = 1;
+function setLargeText(enabled) {
+  textScale = enabled ? 1.3 : 1;
+  document.documentElement.dataset.largeText = String(enabled);
+  $("large-text-toggle").setAttribute("aria-pressed", String(enabled));
+}
+try { setLargeText(localStorage.getItem(textPreferenceKey) === "true"); }
+catch { setLargeText(false); }
+$("large-text-toggle").addEventListener("click", () => {
+  const enabled = textScale === 1;
+  setLargeText(enabled);
+  try { localStorage.setItem(textPreferenceKey, String(enabled)); } catch { /* Storage may be disabled. */ }
+  requestAnimationFrame(drawAll);
+});
+
 async function api(path, body, binary = false) {
   const options = body === undefined ? {} : {method:"POST",headers:{"Content-Type":binary?"application/octet-stream":"application/json"},body:binary?body:JSON.stringify(body)};
   const r = await fetch(path, options);
@@ -28,20 +45,27 @@ function buildForm() {
       ["orientation","Diode orientation"],["wavelength_nm","Wavelength (nm)"],["gain_length_mm","Gain length (mm)"],["absorber_length_mm","Absorber length (mm)"],
       ["stripe_width_um","Electrical stripe width (μm)"],["group_index","Group index","Estimated"],["effective_index","Effective phase index","Estimated"],
       ["fundamental_mhz","Fundamental frequency (MHz)"],["gain_current_a","Gain current (A)"],["absorber_bias_v","Reverse-bias magnitude (V)"]],
-    arm:[["collision_mm","Nominal collision z (mm)","Derived equal-spacing optical midpoint; actual pulse positions are not prescribed"],
+    arm:[["arm_mode","External-arm calculation"],["collision_mm","Nominal collision z (mm)","Derived equal-spacing optical midpoint; actual pulse positions are not prescribed"],
       ["output_fraction","Output power fraction (0–1)"],["grating_gdd_ps2","Grating GDD / arm visit (ps²)"],["filter_bandwidth_thz","Lumped filter RMS bandwidth (THz)","Provisional replacement for a calibrated material bandwidth"],
       ["left_b_m","Left arm B (m)"],["right_b_m","Right arm B (m)"],["left_c_inv_m","Left arm C (m⁻¹)"],["right_c_inv_m","Right arm C (m⁻¹)"]],
     material:[["gain_recovery_ps","Gain recovery (ps)"],["absorber_recovery_ps","Absorber recovery at 4.8 V (ps)","Assumed τ ∝ (4.8 / V)²"],
       ["gain_coefficient_mm","Gain coefficient (mm⁻¹)"],["absorption_coefficient_mm","Absorption at 4.8 V (mm⁻¹)","Assumed absorption ∝ V / 4.8"],
       ["internal_loss_mm","Internal loss (mm⁻¹)"],["gain_saturation_ps","Gain saturation scale (a.u.·ps)"],["absorber_saturation_ps","Absorber saturation scale (a.u.·ps)"],
       ["alpha_gain","Gain amplitude–phase factor"],["alpha_absorber","Absorber amplitude–phase factor"]],
-    numerical:[["nx","Lateral cells","16–256; refine to check convergence","1"],["nz","Longitudinal cells","20–1,200; also sets time step","1"],["window_width_um","Lateral window (μm)"],
-      ["noise_amplitude","Noise amplitude","Normalized additive field noise ∝ √Δt"],["seed","Master seed","Integer 0–4,294,967,295","1"]]
+    numerical:[["nx","Lateral cells","16–256; refine to check convergence","1"],["nz","Longitudinal material sections","20–1,200; spatial resolution requires convergence checks","1"],["temporal_substeps","Time samples per section transit","1 = reference scheme; >1 keeps fine time sampling with fewer material sections (experimental)","1"],["window_width_um","Lateral window (μm)"],
+      ["noise_amplitude","Noise amplitude","Normalized additive field noise; section weighting preserves per-transit variance"],["seed","Master seed","Integer 0–4,294,967,295","1"]]
   };
   for(const [group,fields] of Object.entries(groups)) {
     const holder=$(group+"-fields");holder.replaceChildren();
     for(const [key,label,hint,step] of fields){
-      if(key==="orientation"){
+      if(key==="arm_mode"){
+        const d=document.createElement("div"),l=document.createElement("label"),s=document.createElement("select");
+        l.textContent=label;l.htmlFor="config-arm_mode";s.id=l.htmlFor;
+        for(const [value,text] of [["full","Full: dispersion and B/C maps"],["delay_only","Speed test: delay and output coupling only"]])s.add(new Option(text,value));
+        s.value=draft.arm_mode||"full";s.onchange=()=>{draft.arm_mode=s.value;};
+        const hint=document.createElement("p");hint.className="hint";hint.textContent="Delay-only bypasses arm dispersion, spectral filtering, B/C maps and mirror loss. Diode physics stays active. Apply with Start new run.";
+        d.append(l,s,hint);holder.append(d);
+      }else if(key==="orientation"){
         const d=document.createElement("div"),l=document.createElement("label"),s=document.createElement("select");l.textContent=label;l.htmlFor="config-orientation";s.id=l.htmlFor;
         for(const [value,text] of [["absorber_right","Gain → absorber (SA on right)"],["absorber_left","Absorber → gain (SA on left)"]]){const o=new Option(text,value);s.add(o);}
         s.value=draft.orientation;s.onchange=()=>{draft.orientation=s.value;syncOrientationControls();};d.append(l,s);holder.append(d);
@@ -74,29 +98,29 @@ function canvasContext(canvas) {
   const ctx=canvas.getContext("2d");ctx.scale(ratio,ratio);return {ctx,w:rect.width,h:rect.height};
 }
 function chart(id, series, xlabel, ylabel="Normalized value", bounds=null) {
-  const canvas=$(id),p=canvasContext(canvas);if(!p)return;const {ctx,w,h}=p,l=62,r=18,t=28,b=44;
+  const canvas=$(id),p=canvasContext(canvas);if(!p)return;const {ctx,w,h}=p,l=62*textScale,r=18*textScale,t=28*textScale,b=44*textScale;
   let xmin=Infinity,xmax=-Infinity,ymin=Infinity,ymax=-Infinity;
   for(const a of series){for(const v of a.x||[]){if(Number.isFinite(v)){xmin=Math.min(xmin,v);xmax=Math.max(xmax,v);}}for(const v of a.y||[]){if(Number.isFinite(v)){ymin=Math.min(ymin,v);ymax=Math.max(ymax,v);}}}
   if(bounds) [xmin,xmax,ymin,ymax]=bounds;
   if(!Number.isFinite(xmin)){xmin=0;xmax=1;ymin=0;ymax=1;}if(xmin===xmax)xmax=xmin+1;
   if(ymin>=0)ymin=0;if(ymin===ymax)ymax=ymin+1;
-  ctx.clearRect(0,0,w,h);ctx.font="10px system-ui";ctx.lineWidth=1;
-  for(let i=0;i<5;i++){let y=t+(h-t-b)*i/4;ctx.strokeStyle="#e6eef0";ctx.beginPath();ctx.moveTo(l,y);ctx.lineTo(w-r,y);ctx.stroke();ctx.fillStyle="#748693";ctx.textAlign="right";ctx.fillText(fmt(ymax-(ymax-ymin)*i/4,2),l-9,y+3);let x=l+(w-l-r)*i/4;ctx.textAlign="center";ctx.fillText(fmt(xmin+(xmax-xmin)*i/4,2),x,h-25);}
-  ctx.fillStyle="#617c89";ctx.textAlign="left";ctx.fillText(ylabel,l,14);ctx.textAlign="center";ctx.fillText(xlabel,l+(w-l-r)/2,h-7);
+  ctx.clearRect(0,0,w,h);ctx.font=`${10*textScale}px system-ui`;ctx.lineWidth=1;
+  for(let i=0;i<5;i++){let y=t+(h-t-b)*i/4;ctx.strokeStyle="#e6eef0";ctx.beginPath();ctx.moveTo(l,y);ctx.lineTo(w-r,y);ctx.stroke();ctx.fillStyle="#748693";ctx.textAlign="right";ctx.fillText(fmt(ymax-(ymax-ymin)*i/4,2),l-9,y+3);let x=l+(w-l-r)*i/4;ctx.textAlign="center";ctx.fillText(fmt(xmin+(xmax-xmin)*i/4,2),x,h-25*textScale);}
+  ctx.fillStyle="#617c89";ctx.textAlign="left";ctx.fillText(ylabel,l,14*textScale);ctx.textAlign="center";ctx.fillText(xlabel,l+(w-l-r)/2,h-7*textScale);
   ctx.save();ctx.beginPath();ctx.rect(l,t,w-l-r,h-t-b);ctx.clip();
   series.forEach((a,index)=>{ctx.strokeStyle=a.color||colors[index%3];ctx.lineWidth=1.7;ctx.beginPath();let started=false;for(let i=0;i<(a.x||[]).length;i++){if(!Number.isFinite(a.y[i])){started=false;continue;}const x=l+(a.x[i]-xmin)/(xmax-xmin)*(w-l-r),y=t+(ymax-a.y[i])/(ymax-ymin)*(h-t-b);if(started)ctx.lineTo(x,y);else{ctx.moveTo(x,y);started=true;}}ctx.stroke();});ctx.restore();
 }
 function matrixPeak(data){let peak=1e-30;for(const row of data)for(const value of row)if(value>peak)peak=value;return peak;}
 function heatmap(id,data,carrier=false){
-  const p=canvasContext($(id));if(!p||!data?.length||!state?.snapshot)return;const {ctx,w,h}=p,s=state.snapshot,l=55,t=28,b=42,r=22;
+  const p=canvasContext($(id));if(!p||!data?.length||!state?.snapshot)return;const {ctx,w,h}=p,s=state.snapshot,l=55*textScale,t=28*textScale,b=42*textScale,r=22*textScale;
   const nz=data.length,nx=data[0].length,peak=carrier?1:fixedMapPeak||matrixPeak(data);
   const buffer=document.createElement("canvas");buffer.width=nz;buffer.height=nx;const bc=buffer.getContext("2d"),img=bc.createImageData(nz,nx);
   for(let z=0;z<nz;z++)for(let x=0;x<nx;x++){let q=Math.max(0,Math.min(1,data[z][x]/peak)),i=((nx-1-x)*nz+z)*4;img.data[i]=Math.round(240-231*q);img.data[i+1]=Math.round(247-125*q);img.data[i+2]=Math.round(247-120*q);img.data[i+3]=255;}
-  bc.putImageData(img,0,0);ctx.clearRect(0,0,w,h);ctx.imageSmoothingEnabled=false;ctx.drawImage(buffer,l,t,w-l-r,h-t-b);ctx.font="10px system-ui";ctx.fillStyle="#617c89";
-  const length=s.config.gain_length_mm+s.config.absorber_length_mm;ctx.textAlign="center";for(let i=0;i<5;i++)ctx.fillText(fmt(length*i/4,2),l+(w-l-r)*i/4,h-23);
-  ctx.fillText("z along diode (mm) → right",(w+l-r)/2,h-6);ctx.textAlign="left";ctx.fillText("x (μm)",5,13);ctx.textAlign="right";ctx.fillText(fmt(s.config.window_width_um/2,0),l-5,t+4);ctx.fillText("0",l-5,(h+t-b)/2);ctx.fillText(fmt(-s.config.window_width_um/2,0),l-5,h-b);
+  bc.putImageData(img,0,0);ctx.clearRect(0,0,w,h);ctx.imageSmoothingEnabled=false;ctx.drawImage(buffer,l,t,w-l-r,h-t-b);ctx.font=`${10*textScale}px system-ui`;ctx.fillStyle="#617c89";
+  const length=s.config.gain_length_mm+s.config.absorber_length_mm;ctx.textAlign="center";for(let i=0;i<5;i++)ctx.fillText(fmt(length*i/4,2),l+(w-l-r)*i/4,h-23*textScale);
+  ctx.fillText("z along diode (mm) → right",(w+l-r)/2,h-6*textScale);ctx.textAlign="left";ctx.fillText("x (μm)",5,13*textScale);ctx.textAlign="right";ctx.fillText(fmt(s.config.window_width_um/2,0),l-5,t+4);ctx.fillText("0",l-5,(h+t-b)/2);ctx.fillText(fmt(-s.config.window_width_um/2,0),l-5,h-b);
   const boundary=s.config.orientation==="absorber_right"?s.config.gain_length_mm:s.config.absorber_length_mm;ctx.strokeStyle="#c16e36";ctx.setLineDash([4,4]);ctx.beginPath();ctx.moveTo(l+(w-l-r)*boundary/length,t);ctx.lineTo(l+(w-l-r)*boundary/length,h-b);ctx.stroke();ctx.setLineDash([]);
-  ctx.textAlign="right";ctx.fillText(`max ${fmt(peak)}`,w-r,14);
+  ctx.textAlign="right";ctx.fillText(`max ${fmt(peak)}`,w-r,14*textScale);
 }
 function drawAll(){
   if(!state?.snapshot)return;const s=state.snapshot;
@@ -111,25 +135,30 @@ function drawAll(){
   if(studyState){const done=(studyState.completed||[]).filter(j=>j.run);chart("sweep-chart",[{x:done.map(j=>j.value),y:done.map(j=>j.run.metrics.output_energy_au)}],studyState.plan?.parameter||"Parameter","Output energy (a.u.)");}
   if(comparison)drawComparison();
 }
-function render(){
-  if(!state?.snapshot)return;const s=state.snapshot,c=s.config,d=s.derived,m=s.metrics;
-  syncOrientationControls();
-  $("run-status").textContent=state.status;$("run-position").textContent=`RT ${fmt(s.fractional_roundtrip,3)} · ${fmt(s.time_ns,3)} ns`;
+function renderProgress(){
+  const p=state?.progress||state?.snapshot;if(!p)return;
+  $("run-status").textContent=state.status;$("run-position").textContent=`RT ${fmt(p.fractional_roundtrip,3)} · ${fmt(p.time_ns,3)} ns`;
   $("run-target").textContent=state.status==="running"?`Automatic pause at RT ${fmt(state.target_roundtrip,0)} · Pause requests next round-trip boundary`:"Paused state is preserved. Continue advances the requested additional round trips.";
-  $("progress").value=state.status==="running"?s.fractional_roundtrip/Math.max(state.target_roundtrip,1):(s.step>0?1:0);
+  $("progress").value=state.status==="running"?p.fractional_roundtrip/Math.max(state.target_roundtrip,1):(p.step>0?1:0);
   for(const id of ["new-run","continue","checkpoint","load-checkpoint","import-checkpoint"] )$(id).disabled=state.status==="running"||busy;
   $("pause").disabled=state.status!=="running"||busy;
   $("analyze").disabled=state.status==="running"||busy;
   $("export-traces").disabled=state.status==="running"||busy;
+  if(state.error)message(state.error,true);
+}
+function render(){
+  if(!state?.snapshot)return;const s=state.snapshot,c=s.config,d=s.derived,m=s.metrics;
+  syncOrientationControls();
+  renderProgress();
   const analysis=s.analysis;
   $("diagnostics-status").textContent=analysis?.deferred
-    ? `Running with lightweight previews. Spectra, autocorrelation and compression ${analysis.step==null?"have not been computed":`are from RT ${fmt(analysis.roundtrip,3)}`}. They refresh automatically when the run pauses.`
+    ? `Graphs update at completed round trips; intermediate updates carry only round-trip/time numbers. Spectra, autocorrelation and compression ${analysis.step==null?"have not been computed":`are from RT ${fmt(analysis.roundtrip,3)}`}. They refresh automatically when the run pauses.`
     : `Full temporal diagnostics computed at RT ${fmt(analysis?.roundtrip ?? s.fractional_roundtrip,3)}. Repeated views reuse the cached analysis.`;
   $("map-status").textContent=s.preview
-    ? "Live spatial preview (at most 160 × 128 display samples). The numerical grid is unchanged. Pause to inspect full-resolution maps."
+    ? `Spatial frame from completed RT ${fmt(s.fractional_roundtrip,3)} (at most 160 × 128 display samples). No graphical data is transferred within a round trip. Pause for full-resolution maps.`
     : "Full-resolution spatial state. These maps use the numerical grid; no preview downsampling is applied.";
   $("metric-rt").textContent=s.roundtrip;$("metric-energy").textContent=fmt(m.output_energy_au);$("metric-width").textContent=fmt(m.fwhm_ps,2);$("metric-peaks").textContent=m.peaks_above_30_percent;
-  $("model-notice").textContent=`Uncalibrated numerical prototype. Δt ${fmt(d.dt_ps,4)} ps; ${c.nz} × ${c.nx} diode cells. ${d.dt_ps>.1?"Coarse grid: unsuitable for resolving a 1 ps pulse accurately. ":"Resolution still requires convergence checks. "}No coherent carrier grating, material-polarization dynamics, or carrier diffusion yet. Powers and saturation scales are normalized.`;
+  $("model-notice").textContent=`Uncalibrated numerical prototype. ${c.arm_mode==="delay_only"?"DELAY-ONLY ARM TEST: dispersion, filtering, B/C maps and mirror loss bypassed. ":""}Δt ${fmt(d.dt_ps,4)} ps; ${c.nz} × ${c.nx} diode cells. ${(c.temporal_substeps||1)>1?`EXPERIMENTAL SECTION DELAYS: ${c.temporal_substeps} temporal samples per section; compare finer material grids. `:""} ${d.dt_ps>.1?"Coarse grid: unsuitable for resolving a 1 ps pulse accurately. ":"Resolution still requires convergence checks. "}No coherent carrier grating, material-polarization dynamics, or carrier diffusion yet. Powers and saturation scales are normalized.`;
   $("model-notice").classList.toggle("warning",d.dt_ps>.1);
   const chip=$("chip-order");chip.replaceChildren();for(const key of c.orientation==="absorber_right"?["gain","absorber"]:["absorber","gain"]){const n=document.createElement("span");n.className=key;n.textContent=key==="gain"?`Gain · ${c.gain_length_mm} mm`:`SA · ${c.absorber_length_mm} mm`;chip.append(n);}
   $("orientation-label").textContent=`Absorber on ${c.orientation==="absorber_right"?"right (output arm)":"left (grating arm)"}`;
@@ -145,7 +174,15 @@ function render(){
   const holder=$("state-facts");holder.replaceChildren();for(const [a,b]of facts){const row=document.createElement("div");row.className="smallstat";const k=document.createElement("span"),v=document.createElement("strong");k.textContent=a;v.textContent=b;row.append(k,v);holder.append(row);}
   if(state.error)message(state.error,true);else if(s.replay_warning)message(s.replay_warning,true);drawAll();
 }
-async function refreshState(){state=await api("/api/state");$("connection").textContent="Server connected";$("connection").className="badge";render();}
+async function refreshState(){
+  const revision=state?.snapshot_revision;
+  const update=await api("/api/state"+(revision?`?since_snapshot=${encodeURIComponent(revision)}`:""));
+  const hasGraphics=Object.hasOwn(update,"snapshot");
+  // Retain the last graph frame locally; scalar progress never redraws canvases.
+  state=hasGraphics?update:{...state,...update};
+  $("connection").textContent="Server connected";$("connection").className="badge";
+  if(hasGraphics)render();else renderProgress();
+}
 async function refreshRuns(){
   saved=await api("/api/runs");for(const id of ["saved-runs","compare-a","compare-b"]){const holder=$(id),previous=holder.value;holder.replaceChildren();if(!saved.length)holder.add(new Option("No saved runs", ""));for(const run of saved)holder.add(new Option(`${run.label} · RT ${run.roundtrip} · seed ${run.config.seed}`,run.id));if(saved.some(r=>r.id===previous))holder.value=previous;}
   if(saved.length>1 && $("compare-a").value===$("compare-b").value)$("compare-b").selectedIndex=saved.findIndex(r=>r.id!==$("compare-a").value);
@@ -154,7 +191,7 @@ async function action(fn){if(busy)return;busy=true;render();try{await fn();await
 function bind(id,fn){$(id).addEventListener("click",()=>action(fn));}
 function increment(){const value=Number($("increment").value);if(!Number.isInteger(value)||value<1||value>10000)throw new Error("Enter a round-trip increment from 1 to 10,000");return value;}
 function readDraft(){const result={...draft};for(const n of document.querySelectorAll("[data-config]")){if(!n.value.trim())throw new Error("Fill every numerical configuration field");result[n.dataset.config]=Number(n.value);}return result;}
-function showEstimate(d){$("grid-estimate").textContent=`Δt = ${fmt(d.dt_ps,5)} ps · Δz = ${fmt(d.dz_um,3)} μm\n${d.gain_cells} gain + ${d.absorber_cells} absorber cells\n${d.roundtrip_steps.toLocaleString()} samples / round trip\nApproximate main state: ${fmt(d.estimated_state_mb,1)} MB (workspace adds overhead)`;}
+function showEstimate(d){$("grid-estimate").textContent=`Δt = ${fmt(d.dt_ps,5)} ps · Δz = ${fmt(d.dz_um,3)} μm · ${d.temporal_substeps||1} time samples / section\n${d.gain_cells} gain + ${d.absorber_cells} absorber cells\n${d.roundtrip_steps.toLocaleString()} samples / round trip\nApproximate main state: ${fmt(d.estimated_state_mb,1)} MB (workspace adds overhead)`;}
 function selectedRun(){const id=$("saved-runs").value;if(!id)throw new Error("Save or import a checkpoint first");return id;}
 async function analyze(){await api("/api/analyze",{m2:$("m2").checked,compression_gdd_ps2:Number($("compressor").value)});}
 

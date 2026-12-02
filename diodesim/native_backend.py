@@ -10,14 +10,14 @@ CALLBACK = ct.CFUNCTYPE(ct.c_int, ct.c_int)
 
 class Arm(ct.Structure):
     _fields_ = [(name, ct.c_void_p) for name in ("buffer", "history", "cache")] + [
-        (name, ct.c_int) for name in ("length", "taps", "block", "index", "hindex", "cindex")]
+        (name, ct.c_int) for name in ("length", "taps", "block", "index", "hindex", "cindex", "bypass")]
 
 
 class State(ct.Structure):
-    _fields_ = [(name, ct.c_int) for name in ("nx", "nz", "nt", "threads")] + [
+    _fields_ = [(name, ct.c_int) for name in ("nx", "nz", "nt", "threads", "substeps")] + [
         ("step", ct.c_int64)] + [(name, ct.c_double) for name in
         ("dt", "dz", "noise", "extract", "dx")] + [
-        ("a", ct.c_void_p * 28), ("arms", Arm * 2), ("rng", ct.c_void_p * 2), ("call", CALLBACK)]
+        ("a", ct.c_void_p * 30), ("arms", Arm * 2), ("rng", ct.c_void_p * 2), ("call", CALLBACK)]
 
 
 def load_library():
@@ -38,7 +38,7 @@ def load_library():
         abi = None
     if abi is not None:
         abi.restype = ct.c_int
-    if abi is None or abi() != 1:
+    if abi is None or abi() != 4:
         if mode == "c":
             raise RuntimeError("C engine interface differs; rebuild with this Python interpreter")
         return None
@@ -71,19 +71,21 @@ def advance(solver, steps, progress=None):
         grid(np.where(gain, -.3*c.gain_coefficient_mm, -c.absorption_coefficient_mm*bias)*solver.stripe
              - c.internal_loss_mm-(1-solver.stripe)*3)]
     x = solver.x_um*1e-6
-    phase = lambda value: np.exp(.5j*solver.kvac*value*x*x)
+    phase = lambda value: (np.ones(c.nx, dtype=complex) if c.arm_mode == "delay_only"
+                           else np.exp(.5j*solver.kvac*value*x*x))
     arrays = [getattr(solver, name) for name in ("plus", "minus", "carriers", "output",
         "output_power", "profiles", "profile_sums", "last_fields", "moments", "moment_sums")]
     arrays += [solver.stripe, solver.edge, solver.diffract, solver.kx, x] + constants + [
         phase(c.left_c_inv_m), phase(c.right_c_inv_m),
         solver.arm_transfer(c.left_b_m/2), solver.arm_transfer(c.right_b_m/2),
-        phase(c.left_c_inv_m/2), phase(c.right_c_inv_m/2)]
+        phase(c.left_c_inv_m/2), phase(c.right_c_inv_m/2),
+        solver.plus_history, solver.minus_history]
     if any(not a.flags.c_contiguous for a in arrays):
         raise ValueError("Native arrays must be contiguous")
-    threads = int(os.environ.get("DIODESIM_THREADS", "4"))
+    threads = int(os.environ.get("DIODESIM_THREADS", str(min(6, os.cpu_count() or 1))))
     if not 1 <= threads <= 32:
         raise ValueError("DIODESIM_THREADS must be from 1 to 32")
-    state = State(threads=threads, nx=c.nx, nz=c.nz, nt=c.roundtrip_steps, step=solver.step_number,
+    state = State(substeps=c.temporal_substeps, threads=threads, nx=c.nx, nz=c.nz, nt=c.roundtrip_steps, step=solver.step_number,
                   dt=c.dt_ps, dz=c.length_mm/c.nz, noise=c.noise_amplitude,
                   extract=c.output_fraction, dx=c.window_width_um/c.nx)
     for i, a in enumerate(arrays):
@@ -91,7 +93,7 @@ def advance(solver, steps, progress=None):
     arms = [solver.left, solver.right]
     for i, arm in enumerate(arms):
         state.arms[i] = Arm(arm.buffer.ctypes.data, arm.history.ctypes.data, arm.cache.ctypes.data,
-            len(arm.buffer), len(arm.kernel), arm.block_size, arm.index, arm.hindex, arm.cache_index)
+            len(arm.buffer), len(arm.kernel), arm.block_size, arm.index, arm.hindex, arm.cache_index, int(arm.delay_only))
     for side, rng in enumerate((solver.rng_plus, solver.rng_minus)):
         state.rng[side] = rng.bit_generator.ctypes.bit_generator.value
     error = []

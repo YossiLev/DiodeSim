@@ -9,6 +9,7 @@ C_MM_PS = 0.299792458
 class Configuration:
     seed: int = 42
     orientation: str = "absorber_right"
+    arm_mode: str = "full"
     wavelength_nm: float = 1064.0
     gain_length_mm: float = 4.5
     absorber_length_mm: float = 0.5
@@ -23,6 +24,7 @@ class Configuration:
     output_fraction: float = 0.9
     nx: int = 32
     nz: int = 40
+    temporal_substeps: int = 1
     gain_recovery_ps: float = 2000.0
     absorber_recovery_ps: float = 20.0
     gain_coefficient_mm: float = 1.3
@@ -46,7 +48,7 @@ class Configuration:
 
     @property
     def dt_ps(self):
-        return self.length_mm * self.group_index / C_MM_PS / self.nz
+        return self.length_mm * self.group_index / C_MM_PS / self.nz / self.temporal_substeps
 
     @property
     def roundtrip_steps(self):
@@ -54,6 +56,8 @@ class Configuration:
 
     @property
     def filter_taps(self):
+        if self.arm_mode == "delay_only":
+            return 1
         # Cover ±6 characteristic impulse widths; a fixed short FFT block would
         # wrap strongly dispersed pulses when the temporal grid is refined.
         sigma_omega = min(2*math.pi*self.filter_bandwidth_thz, math.pi/self.dt_ps)
@@ -67,7 +71,7 @@ class Configuration:
         z = self.collision_mm
         optical = self.group_index * (min(max(z, 0), self.length_mm) - self.length_mm / 2)
         optical += min(z, 0) + max(z - self.length_mm, 0)
-        external = self.roundtrip_steps - 2 * self.nz
+        external = self.roundtrip_steps - 2 * self.nz * self.temporal_substeps
         difference = 4 * optical / C_MM_PS / self.dt_ps
         left = round((external - difference) / 2)
         return left, external - left
@@ -76,6 +80,8 @@ class Configuration:
         left, right = self.delay_steps
         return {
             "dt_ps": self.dt_ps,
+            "temporal_substeps": self.temporal_substeps,
+            "chip_delay_samples": self.nz*self.temporal_substeps,
             "dz_um": self.length_mm * 1000 / self.nz,
             "roundtrip_steps": self.roundtrip_steps,
             "filter_taps": self.filter_taps,
@@ -85,7 +91,7 @@ class Configuration:
             "gain_cells": self.nz - round(self.nz * self.absorber_length_mm / self.length_mm),
             "absorber_cells": round(self.nz * self.absorber_length_mm / self.length_mm),
             "estimated_state_mb": (self.roundtrip_steps * self.nx * 16 * 2
-                                   + self.nz * self.nx * 16 * 8) / 1e6,
+                                   + self.nz * self.nx * 16 * (8 + 2*(self.temporal_substeps if self.temporal_substeps > 1 else 0))) / 1e6,
         }
 
     def to_dict(self):
@@ -103,14 +109,16 @@ class Configuration:
             raise ValueError("Unknown settings: " + ", ".join(sorted(set(data) - allowed)))
         cfg = cls(**data)
         for name, value in cfg.to_dict().items():
-            if name == "orientation":
+            if name in ("orientation", "arm_mode"):
                 continue
             if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
                 raise ValueError(f"{name} must be a finite number")
-        for name, lo, hi in [("seed", 0, 2**32 - 1), ("nx", 16, 256), ("nz", 20, 1200)]:
+        for name, lo, hi in [("seed", 0, 2**32 - 1), ("nx", 16, 256), ("nz", 20, 1200), ("temporal_substeps", 1, 64)]:
             value = getattr(cfg, name)
             if not isinstance(value, int) or not lo <= value <= hi:
                 raise ValueError(f"{name} must be an integer from {lo} to {hi}")
+        if cfg.arm_mode not in ("full", "delay_only"):
+            raise ValueError("arm_mode must be full or delay_only")
         if cfg.orientation not in ("absorber_left", "absorber_right"):
             raise ValueError("Unknown diode orientation")
         positive = ["wavelength_nm", "gain_length_mm", "absorber_length_mm", "stripe_width_um",
