@@ -50,8 +50,11 @@ It handles local material/field updates, diffraction, noise sampling, arm ring
 updates, output recording, and spatial moments. Python retains arm-filter FFT
 block refills, diagnostics, checkpoint storage, and the server. No GPU is used.
 
-On Linux, with a C compiler supporting OpenMP and the FFTW3 double-precision runtime
-(`libfftw3.so.3`), build using the **same Python environment as the server**:
+On macOS, use Apple Clang from the Xcode Command Line Tools and install the
+libraries with `brew install fftw libomp`. Use Homebrew and Python for the same
+CPU architecture. On Linux, install a C compiler supporting OpenMP and the FFTW3
+double-precision runtime (`libfftw3.so.3`). Build using the **same Python
+environment as the server**:
 
 ```bash
 source .venv/bin/activate
@@ -59,11 +62,11 @@ python -m diodesim.build_native
 python -m diodesim
 ```
 
-The engine is already built for this workspace's virtual environment. Restart an
-existing server to load it; the UI identifies **C / FFTW CPU engine**. Compatible
-builds are selected automatically. Without a compatible build, Python remains
-available. Rebuild after changing NumPy, moving computers, or editing the C engine.
-The generated binary is not committed. No additional Python packages are needed.
+Restart an existing server to load the build. The UI identifies **C / FFTW CPU
+engine**. Compatible builds are selected automatically. Without a compatible
+build, Python remains available. Rebuild after changing NumPy, moving computers,
+or editing the C engine. The generated binary is not committed. No additional
+Python packages are needed.
 
 Use `DIODESIM_BACKEND=c` to require the compiled engine and report an error if it
 is unavailable; `DIODESIM_BACKEND=python` selects the reference implementation.

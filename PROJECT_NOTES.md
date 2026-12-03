@@ -840,6 +840,33 @@ checkpoint workflows. JS syntax and numeric-progress client checks passed;
 `git diff --check` passed. No server or simulation configuration was changed by
 verification (HTTP tests used isolated temporary instances).
 
+## macOS C engine build — 2026-12-02
+
+`python -m diodesim.build_native` now supports Apple Clang on macOS. It finds
+Homebrew FFTW and libomp, passes OpenMP through Clang's preprocessor driver flag,
+and links a Mach-O dynamic library at the existing `diodesim/native/engine.so`
+path. The build targets the active Python architecture and uses that NumPy
+installation's random library. Both platforms publish the binary atomically
+after successful compilation. The Linux toolchain flags and native ABI are
+preserved. README documents the macOS prerequisites and rebuild command.
+
+Built and loaded ABI 4 on Apple Silicon with Apple Clang 21, Anaconda Python 3.11,
+NumPy 1.24.3, FFTW 3.3.11, and libomp 23.1.7. All 20 native tests passed, including
+threaded trajectory comparison and checkpoint continuation. The full run passed
+76 tests. Five HTTP tests were blocked by the sandbox's localhost socket
+restriction and approval to rerun them outside it was declined. Linux and Intel
+macOS builds were not exercised in this session.
+
+Next: restart DiodeSim from the Python environment used to build the engine and
+confirm the UI reports C / FFTW CPU engine. No running server was restarted.
+
+The workspace `.venv` uses NumPy 2.4.6 while base Anaconda uses 1.24.3. The
+checkout has one `engine.so`, and the loader checks that its build-time NumPy
+version matches the runtime version. Rebuilt using `.venv/bin/python` and
+verified the server's spawned simulation worker reached the paused state using
+`c-fftw-cpu-4`. Start with `DIODESIM_BACKEND=c .venv/bin/python -m diodesim`.
+Rebuild with the intended interpreter if switching environments. The worker
+check used temporary data and did not open an HTTP socket.
 
 ## Strong moments captured inside the diode — 2026-12-03
 
