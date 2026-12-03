@@ -3,7 +3,7 @@
 const $ = id => document.getElementById(id);
 const colors = ["#087e83", "#c16e36", "#547cb7"];
 let defaults, draft, state, saved = [], comparison = null, polling = false, busy = false;
-let fixedMapPeak = null, studyState = null;
+let fixedMapPeak = null, studyState = null, diodeMoment = "0";
 const titles = {overview:"Cavity overview",diode:"Inside the diode",diagnostics:"Output diagnostics",setup:"Experiment setup",studies:"Sweeps & comparison"};
 
 // This browser preference is independent of simulation configuration/checkpoints.
@@ -111,9 +111,9 @@ function chart(id, series, xlabel, ylabel="Normalized value", bounds=null) {
   series.forEach((a,index)=>{ctx.strokeStyle=a.color||colors[index%3];ctx.lineWidth=1.7;ctx.beginPath();let started=false;for(let i=0;i<(a.x||[]).length;i++){if(!Number.isFinite(a.y[i])){started=false;continue;}const x=l+(a.x[i]-xmin)/(xmax-xmin)*(w-l-r),y=t+(ymax-a.y[i])/(ymax-ymin)*(h-t-b);if(started)ctx.lineTo(x,y);else{ctx.moveTo(x,y);started=true;}}ctx.stroke();});ctx.restore();
 }
 function matrixPeak(data){let peak=1e-30;for(const row of data)for(const value of row)if(value>peak)peak=value;return peak;}
-function heatmap(id,data,carrier=false){
+function heatmap(id,data,carrier=false,opticalPeak=null){
   const p=canvasContext($(id));if(!p||!data?.length||!state?.snapshot)return;const {ctx,w,h}=p,s=state.snapshot,l=55*textScale,t=28*textScale,b=42*textScale,r=22*textScale;
-  const nz=data.length,nx=data[0].length,peak=carrier?1:fixedMapPeak||matrixPeak(data);
+  const nz=data.length,nx=data[0].length,peak=carrier?1:fixedMapPeak||opticalPeak||matrixPeak(data);
   const buffer=document.createElement("canvas");buffer.width=nz;buffer.height=nx;const bc=buffer.getContext("2d"),img=bc.createImageData(nz,nx);
   for(let z=0;z<nz;z++)for(let x=0;x<nx;x++){let q=Math.max(0,Math.min(1,data[z][x]/peak)),i=((nx-1-x)*nz+z)*4;img.data[i]=Math.round(240-231*q);img.data[i+1]=Math.round(247-125*q);img.data[i+2]=Math.round(247-120*q);img.data[i+3]=255;}
   bc.putImageData(img,0,0);ctx.clearRect(0,0,w,h);ctx.imageSmoothingEnabled=false;ctx.drawImage(buffer,l,t,w-l-r,h-t-b);ctx.font=`${10*textScale}px system-ui`;ctx.fillStyle="#617c89";
@@ -122,14 +122,39 @@ function heatmap(id,data,carrier=false){
   const boundary=s.config.orientation==="absorber_right"?s.config.gain_length_mm:s.config.absorber_length_mm;ctx.strokeStyle="#c16e36";ctx.setLineDash([4,4]);ctx.beginPath();ctx.moveTo(l+(w-l-r)*boundary/length,t);ctx.lineTo(l+(w-l-r)*boundary/length,h-b);ctx.stroke();ctx.setLineDash([]);
   ctx.textAlign="right";ctx.fillText(`max ${fmt(peak)}`,w-r,14*textScale);
 }
+function selectedDiodeFrame() {
+  const s=state.snapshot, captures=s.diode_captures, event=diodeMoment==="current"?null:captures?.events?.[Number(diodeMoment)];
+  return {maps:event?.maps||s.maps, event, captures};
+}
+function renderCaptureControls() {
+  const s=state.snapshot, select=$("diode-moment"), events=s.diode_captures?.events||[];
+  select.replaceChildren();
+  events.forEach((event,i)=>{const option=document.createElement("option");option.value=String(i);option.textContent=`Moment ${i+1}${i===0?" · strongest":""} · ${fmt(event.within_roundtrip_ps/1000,3)} ns within RT`;select.append(option);});
+  const option=document.createElement("option");option.value="current";option.textContent="Current / end-of-round-trip state";select.append(option);
+  select.value=events.length?diodeMoment:"current";
+  if(!select.value)select.value="0";
+}
+function describeDiodeFrame(frame) {
+  const s=state.snapshot,e=frame.event,c=frame.captures;
+  $("map-status").textContent=(e
+    ? `Captured moment ${Number(diodeMoment)+1} from RT ${c.roundtrip} · absolute time ${fmt(e.time_ns,4)} ns · ${fmt(e.within_roundtrip_ps,2)} ps into that round trip.`
+    : `Current spatial state at RT ${fmt(s.fractional_roundtrip,3)} · ${fmt(s.time_ns,4)} ns.`)
+    + ` Instantaneous paired fields and carrier population; ${s.preview?"spatial preview":"full spatial resolution"}. No time averaging.`;
+  $("capture-details").textContent=e
+    ? `Total intensity ${fmt(e.total_intensity)} a.u. · forward ${fmt(e.forward_intensity)} · backward ${fmt(e.backward_intensity)}. Up to 3 selected candidates, ≥${fmt(c.minimum_separation_ps,1)} ps apart (10 cm), including across the round-trip seam. Every time step is tested; candidates are maxima in ${fmt(c.candidate_bin_ps,1)} ps bins; strongest is exact, secondary selection is approximate.`
+    : "Strong moments are collected at every solver step and published after a completed round trip. Ranking uses the sum of forward and backward intensity over the diode; it does not specifically rank collisions.";
+}
 function drawAll(){
   if(!state?.snapshot)return;const s=state.snapshot;
   chart("train-chart",[s.train],"Time within cavity window (ns)","Output power (a.u.)");chart("history-chart",[s.history],"Completed round trips","Energy (a.u.)");chart("pulse-chart",[s.pulse],"Local time from strongest peak (ps)");
-  heatmap("plus-map",s.maps.plus);heatmap("minus-map",s.maps.minus);heatmap("carriers-map",s.maps.carriers,true);
+  const frame=selectedDiodeFrame(), maps=frame.maps;
+  describeDiodeFrame(frame);
+  const mapPeak=Math.max(matrixPeak(maps.plus),matrixPeak(maps.minus));
+  heatmap("plus-map",maps.plus,false,mapPeak);heatmap("minus-map",maps.minus,false,mapPeak);heatmap("carriers-map",maps.carriers,true);
   const zi=Math.min(s.axes.z_mm.length-1,Math.max(0,s.axes.z_mm.findIndex(v=>v>=Number($("slice-z").value))));
   const actual=Number($("slice-z").value),z=actual>s.axes.z_mm.at(-1)?s.axes.z_mm.length-1:zi;
-  const peak=Math.max(...s.maps.plus[z],...s.maps.minus[z],1e-30);
-  chart("slice-chart",[{x:s.axes.x_um,y:s.maps.plus[z].map(v=>v/peak)},{x:s.axes.x_um,y:s.maps.minus[z].map(v=>v/peak)}],"Lateral position (μm)","Intensity · teal +z / orange −z");
+  const peak=Math.max(...maps.plus[z],...maps.minus[z],1e-30);
+  chart("slice-chart",[{x:s.axes.x_um,y:maps.plus[z].map(v=>v/peak)},{x:s.axes.x_um,y:maps.minus[z].map(v=>v/peak)}],"Lateral position (μm)","Intensity · teal +z / orange −z");
   chart("spectrum-chart",[s.spectrum],"Frequency offset (THz)","Relative power (dB)");chart("rf-chart",[s.rf],"Frequency (GHz)","Relative power (dB)",[0,1,-120,0]);chart("compression-chart",[s.pulse,s.compressed],"Local time (ps)","Teal: output · orange: compressed");chart("ac-chart",[s.autocorrelation],"Delay (ps)","Normalized autocorrelation");
   const channel=s.channels[$("observation").value];chart("spatial-chart",[channel],channel.unit==="mrad"?"Lateral angle (mrad)":"Lateral position (μm)");
   if(studyState){const done=(studyState.completed||[]).filter(j=>j.run);chart("sweep-chart",[{x:done.map(j=>j.value),y:done.map(j=>j.run.metrics.output_energy_au)}],studyState.plan?.parameter||"Parameter","Output energy (a.u.)");}
@@ -149,6 +174,7 @@ function renderProgress(){
 function render(){
   if(!state?.snapshot)return;const s=state.snapshot,c=s.config,d=s.derived,m=s.metrics;
   syncOrientationControls();
+  renderCaptureControls();
   renderProgress();
   const analysis=s.analysis;
   $("rf-status").textContent=s.rf?.windows
@@ -157,9 +183,6 @@ function render(){
   $("diagnostics-status").textContent=analysis?.deferred
     ? `Graphs update at completed round trips; intermediate updates carry only round-trip/time numbers. Spectra, autocorrelation and compression ${analysis.step==null?"have not been computed":`are from RT ${fmt(analysis.roundtrip,3)}`}. They refresh automatically when the run pauses.`
     : `Full temporal diagnostics computed at RT ${fmt(analysis?.roundtrip ?? s.fractional_roundtrip,3)}. Repeated views reuse the cached analysis.`;
-  $("map-status").textContent=s.preview
-    ? `Spatial frame from completed RT ${fmt(s.fractional_roundtrip,3)} (at most 160 × 128 display samples). No graphical data is transferred within a round trip. Pause for full-resolution maps.`
-    : "Full-resolution spatial state. These maps use the numerical grid; no preview downsampling is applied.";
   $("metric-rt").textContent=s.roundtrip;$("metric-energy").textContent=fmt(m.output_energy_au);$("metric-width").textContent=fmt(m.fwhm_ps,2);$("metric-peaks").textContent=m.peaks_above_30_percent;
   $("model-notice").textContent=`Uncalibrated numerical prototype. ${c.arm_mode==="delay_only"?"DELAY-ONLY ARM TEST: dispersion, filtering, B/C maps and mirror loss bypassed. ":""}Δt ${fmt(d.dt_ps,4)} ps; ${c.nz} × ${c.nx} diode cells. ${(c.temporal_substeps||1)>1?`EXPERIMENTAL SECTION DELAYS: ${c.temporal_substeps} temporal samples per section; compare finer material grids. `:""} ${d.dt_ps>.1?"Coarse grid: unsuitable for resolving a 1 ps pulse accurately. ":"Resolution still requires convergence checks. "}No coherent carrier grating, material-polarization dynamics, or carrier diffusion yet. Powers and saturation scales are normalized.`;
   $("model-notice").classList.toggle("warning",d.dt_ps>.1);
@@ -213,8 +236,9 @@ bind("save-config",async()=>{const v=await api("/api/validate",{config:readDraft
 $("import-config").onchange=e=>action(async()=>{const f=e.target.files[0];if(!f)return;const config=JSON.parse(await f.text());const v=await api("/api/validate",{config});draft=v.config;buildForm();showEstimate(v.derived);message("Configuration loaded as a draft. Start new run to apply it.");e.target.value="";});
 bind("reset-draft",async()=>{draft={...defaults};buildForm();message("Draft restored to defaults. Current run is unchanged.");});
 bind("analyze",analyze);$("m2").onchange=()=>action(analyze);
+$("diode-moment").onchange=()=>{diodeMoment=$("diode-moment").value;drawAll();};
 $("observation").onchange=render;$("slice-z").oninput=()=>{$("slice-label").textContent=Number($("slice-z").value).toFixed(2)+" mm";drawAll();};
-$("fixed-scale").onchange=()=>{fixedMapPeak=$("fixed-scale").checked&&state?.snapshot?Math.max(matrixPeak(state.snapshot.maps.plus),matrixPeak(state.snapshot.maps.minus)):null;drawAll();};
+$("fixed-scale").onchange=()=>{fixedMapPeak=$("fixed-scale").checked&&state?.snapshot?Math.max(matrixPeak(selectedDiodeFrame().maps.plus),matrixPeak(selectedDiodeFrame().maps.minus)):null;drawAll();};
 bind("export-traces",async()=>{if(!state?.snapshot)throw new Error("No numerical state");download("diodesim-traces.json",state.snapshot);});
 
 async function refreshStudy(){

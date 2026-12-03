@@ -5,6 +5,8 @@ from pathlib import Path
 
 import numpy as np
 
+from . import captures
+
 CALLBACK = ct.CFUNCTYPE(ct.c_int, ct.c_int)
 
 
@@ -14,10 +16,10 @@ class Arm(ct.Structure):
 
 
 class State(ct.Structure):
-    _fields_ = [(name, ct.c_int) for name in ("nx", "nz", "nt", "threads", "substeps")] + [
+    _fields_ = [(name, ct.c_int) for name in ("nx", "nz", "nt", "threads", "substeps", "capture_bins")] + [
         ("step", ct.c_int64)] + [(name, ct.c_double) for name in
         ("dt", "dz", "noise", "extract", "dx")] + [
-        ("a", ct.c_void_p * 30), ("arms", Arm * 2), ("rng", ct.c_void_p * 2), ("call", CALLBACK)]
+        ("a", ct.c_void_p * 34), ("arms", Arm * 2), ("rng", ct.c_void_p * 2), ("call", CALLBACK)]
 
 
 def load_library():
@@ -38,7 +40,7 @@ def load_library():
         abi = None
     if abi is not None:
         abi.restype = ct.c_int
-    if abi is None or abi() != 4:
+    if abi is None or abi() != 5:
         if mode == "c":
             raise RuntimeError("C engine interface differs; rebuild with this Python interpreter")
         return None
@@ -79,13 +81,14 @@ def advance(solver, steps, progress=None):
         phase(c.left_c_inv_m), phase(c.right_c_inv_m),
         solver.arm_transfer(c.left_b_m/2), solver.arm_transfer(c.right_b_m/2),
         phase(c.left_c_inv_m/2), phase(c.right_c_inv_m/2),
-        solver.plus_history, solver.minus_history]
+        solver.plus_history, solver.minus_history, solver.capture_scores, solver.capture_steps,
+        solver.capture_maps, np.zeros(c.nz)]
     if any(not a.flags.c_contiguous for a in arrays):
         raise ValueError("Native arrays must be contiguous")
     threads = int(os.environ.get("DIODESIM_THREADS", str(min(6, os.cpu_count() or 1))))
     if not 1 <= threads <= 32:
         raise ValueError("DIODESIM_THREADS must be from 1 to 32")
-    state = State(substeps=c.temporal_substeps, threads=threads, nx=c.nx, nz=c.nz, nt=c.roundtrip_steps, step=solver.step_number,
+    state = State(capture_bins=len(solver.capture_scores), substeps=c.temporal_substeps, threads=threads, nx=c.nx, nz=c.nz, nt=c.roundtrip_steps, step=solver.step_number,
                   dt=c.dt_ps, dz=c.length_mm/c.nz, noise=c.noise_amplitude,
                   extract=c.output_fraction, dx=c.window_width_um/c.nx)
     for i, a in enumerate(arrays):
@@ -114,6 +117,7 @@ def advance(solver, steps, progress=None):
                 native.cindex = 0
             elif event == 3:
                 synchronize()
+                captures.finish(solver)
                 solver._record_rf_window()
                 energy = float((solver.output_power*c.window_width_um/c.nx).sum()*c.dt_ps)
                 solver.history.append([state.step//c.roundtrip_steps, energy])

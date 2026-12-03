@@ -1,6 +1,6 @@
 # DiodeSim — project and physics handoff
 
-Last updated: 2026-12-02 (Asia/Jerusalem).
+Last updated: 2026-12-03 (Asia/Jerusalem).
 
 ## Purpose and current stage
 
@@ -839,3 +839,73 @@ Validation: **81 tests passed**, including native/Python trajectories and HTTP
 checkpoint workflows. JS syntax and numeric-progress client checks passed;
 `git diff --check` passed. No server or simulation configuration was changed by
 verification (HTTP tests used isolated temporary instances).
+
+
+## Strong moments captured inside the diode — 2026-12-03
+
+The user requested snapshots during pulse passage, rather than only end-of-RT
+maps: rank total diode intensity at every step, retain 2–3 distinct moments with
+at least ~10 cm separation, and inspect both directions together for collisions.
+Implemented in both numerical engines and the live Inside the diode UI.
+
+- Every updated timestep ranks sum(|E+|²+|E−|²) over the whole simulated x,z diode
+  grid. This is proportional to a spatial intensity integral on the uniform grid,
+  in normalized units; it is not calibrated power or coherent standing-wave
+  intensity. No extra random numbers or changes to optical/material feedback.
+- 10 cm means 100 mm/c = ~333.56 ps of vacuum propagation. Candidate time bins
+  are at most ~166.78 ps (~5 cm); each bin keeps its exact maximum, timestamp,
+  forward/backward intensity maps and carrier fraction simultaneously. All dt
+  samples are scored; this is not coarse temporal sampling of pulse peaks.
+- At each completed RT, choose up to three candidates by descending score,
+  suppressing neighbors within 333.56 ps, also across the circular RT seam.
+  The global maximum is exact. Secondary picks are approximate: a bin retains
+  only one candidate, so no promise of exact constrained top-3 over all samples.
+  This bounded-memory tradeoff was explained in commentary and in the UI.
+  Zero light yields no invented event. Ranking does not guarantee a collision;
+  forward/backward totals are shown for assessing each selected moment.
+- New `captures.py` handles Python collection, selection, payload and restoration.
+  C sums intensity during its existing row update, with deterministic row sums;
+  a paired snapshot is copied only when a bin's record increases. There are no
+  new per-step Python callbacks, nor within-RT chart transfers. `native_backend`
+  publishes selected moments from the usual RT callback.
+- The moment selector defaults to strongest, allows other selected moments or
+  current/end-of-RT state. Both optical maps, carrier map and lateral slice change
+  together. The optical maps now share a color scale so directional strength can
+  be compared. Exact time, RT-relative time and ranking method are visible. Running
+  previews spatially subsample captured maps; pause shows full spatial resolution.
+- Added four checkpoint arrays: candidate scores/steps/maps and completed maps,
+  plus metadata for selected events and collection start. Existing schema3 gains
+  a 25-entry optional extension; solver equation version stays4. Partial RT
+  capture state resumes exactly. Old checkpoints without captures are readable;
+  if restored mid-RT, publication waits for the next fully observed RT.
+- C ABI bumped to5 (`c-fftw-cpu-5`), State pointer array34, including capture
+  buffers and per-row scratch. Rebuilt engine.so with .venv NumPy. Requires server
+  restart and browser refresh; user server was NOT restarted. Old loaded libraries
+  are unaffected until restart. README.md and MODEL.md updated for current ABI.
+- Capture memory is O((bins+3)*3*nz*nx), included in estimated-state budget:
+  ~2.86 MB for M120,nx32, ~28.6 MB for M1200,nx32 at the default cavity period.
+  Candidate buffers and completed maps increase checkpoints and boundary payloads.
+
+Verification: synthetic multiple peaks test confirms strongest selection, neighbor
+and seam suppression, simultaneous fields/carriers, no dark-field events and
+retention of completed results during the next partial RT. Python/C tests compare
+capture arrays and selected steps; checkpoint tests cover partial-RT exact replay
+and old mid-RT restore. Real headless Chrome exercised moment1/moment2/current
+selection and all existing navigation/checkpoint/sweep workflows with no JS errors;
+reviewed /tmp/diodesim-browser-checked.png. Client numeric-only progress tests pass.
+A matched one-RT C benchmark (M120,K5,nx32,delay-only) gave baseline5.1295s vs
+capture4.7812s; this single noisy pair cannot establish overhead or a speedup.
+It DID confirm bitwise identical plus/minus/carrier/output arrays with capture
+collection compiled in vs removed. No solver equation or propagation changes.
+
+Outstanding: secondary-event selection is intentionally approximate and high total
+intensity need not mean balanced counterpropagating pulses. The backend still lacks
+coherent carrier-grating coupling. Next: user evaluation of captured pulse/collision
+moments in longer runs; a separate balanced-overlap ranking could be considered if
+requested. Do not present these captures as averages, seeded pulses, or evidence
+that the omitted coherent coupling is modeled.
+
+Final validation: **86 tests passed** after the legacy partial-RT handling was
+added. Native library built successfully; JS syntax, numeric-progress client checks,
+real-browser workflow and whitespace checks passed. Only temporary test servers
+were launched and stopped; the user's server and saved runs were left in place.

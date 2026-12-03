@@ -55,7 +55,7 @@ def test_rf_startup_does_not_pad_or_invent_history(tmp_path):
     s.save(path)
     # Exact old v4 checkpoint structure, before RF storage existed.
     with np.load(path, allow_pickle=False) as archive:
-        arrays = {k: archive[k] for k in archive.files if k not in ("rf_history", "rf_filter_history")}
+        arrays = {k: archive[k] for k in archive.files if k not in ("rf_history", "rf_filter_history", "capture_scores", "capture_steps", "capture_maps", "capture_completed_maps")}
     meta = json.loads(str(arrays["metadata"]))
     meta.pop("rf_windows")
     arrays["metadata"] = np.array(json.dumps(meta))
@@ -78,6 +78,8 @@ def test_ten_window_checkpoint_migrates_real_history(tmp_path):
     # Old ring after 25 RTs: rows 0..4 hold RT21..25, rows5..9 hold RT16..20.
     arrays["rf_history"] = np.repeat(np.array([21,22,23,24,25,16,17,18,19,20])[:,None], n, axis=1).astype(float)
     arrays.pop("rf_filter_history")
+    for name in ("capture_scores", "capture_steps", "capture_maps", "capture_completed_maps"):
+        arrays.pop(name)
     meta = json.loads(str(arrays["metadata"]))
     meta["rf_windows"] = 25
     arrays["metadata"] = np.array(json.dumps(meta))

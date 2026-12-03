@@ -165,7 +165,7 @@ Relevant model hierarchy references from the physics discussion:
 
 ## Native CPU execution
 
-The optional `c-fftw-cpu-4` engine executes the same discrete model and time grid
+The optional `c-fftw-cpu-5` engine executes the same discrete model and time grid
 in C, using up to six OpenMP threads by default for large grids (bounded by the
 reported CPU count). FFTW3 handles transverse transforms; NumPy still refills the
 delayed arm's overlap-save caches.
@@ -206,8 +206,8 @@ updates remain enabled. This is an intentional timing experiment, not a complete
 physical free-space propagation model. Bypassing the filter also removes the
 prototype's lumped optical bandwidth constraint and can change pulse formation.
 
-Both numerical backends implement this mode. The C interface is ABI 4, backend
-`c-fftw-cpu-4`; rebuild the library after updating. The configuration is saved in
+Both numerical backends implement this mode. The C interface is ABI 5, backend
+`c-fftw-cpu-5`; rebuild the library after updating. The configuration is saved in
 checkpoints; old configurations without the field default to full arms. There is
 no conversion of an existing populated full-arm history into a delay-only run:
 choose the mode before Start new run. Mirror profiles use unchanged outgoing
@@ -298,3 +298,36 @@ section histories. New restores validate shape/dtype/finiteness and ensure C
 contiguity; array ownership is retained without an unconditional extra copy.
 Application checkpoints use ZIP_STORED NPZ (larger files, no compression latency);
 compressed NPZ remains supported for reading and explicit Python save calls.
+
+
+### Captured moments inside the diode
+
+The diode view defaults to up to three strong moments from the last completed
+round trip. At every updated field time the engine sums |E+|²+|E−|² over all x,z
+cells. On the fixed uniform grid this ranks the spatial intensity integral (an
+energy proxy in normalized units); it is not a calibrated optical power and
+contains no coherent interference cross term. No carrier or RNG feedback occurs.
+
+To bound memory, each short temporal bin (~167 ps, 5 cm in vacuum) retains its
+strongest score and simultaneous forward intensity, backward intensity and carrier
+fraction maps. At the RT boundary, candidates are sorted by score; up to three
+are selected with at least 100 mm/c ≈333.56 ps separation, including across the
+circular RT seam. The absolute maximum is exact; secondary picks are approximate
+because each bin retains only one candidate. No pulse or collision is guaranteed
+by this ranking. Zero fields produce no captured moments. Sampling of total score
+is every dt; the candidate-bin width is NOT the sampling time resolution.
+
+The C engine collects row scores during the existing update loop and copies maps
+only when a bin record increases, without per-step Python calls. Memory scales as
+O((bins+3)*3*nz*nx); selected maps are sent only in the usual boundary/final graphical
+frames. Running previews spatially subsample captures just like current maps.
+The selector controls both directions, carriers and the lateral slice together;
+optical maps share a color scale. The original instantaneous current/end state
+remains selectable. Every event reports exact integration step/time and directional
+scores. Captures are not time-averaged lateral diagnostics or output-coupler traces.
+
+Checkpoint extensions retain partial candidate bins, completed maps and timestamps
+without altering the solver equation version. New files have 25 archive entries;
+previous formats remain readable. Old checkpoints start collecting upon continuation;
+a restore partway through an RT waits for the next wholly observed RT before
+publishing moments. Native ABI is 5: rebuild and restart before using this version.

@@ -70,6 +70,14 @@ def main():
     wait('state?.status === "paused" && state?.snapshot?.roundtrip===1 && !busy')
     assert evaluate('state.snapshot.config.orientation') == "absorber_left"
     assert evaluate('state.snapshot.metrics.output_energy_au') > 0
+    assert evaluate('state.snapshot.diode_captures.events.length') >= 2
+    assert evaluate('selectedDiodeFrame().event.step === state.snapshot.diode_captures.events[0].step')
+    evaluate('document.getElementById("diode-moment").value="1";document.getElementById("diode-moment").dispatchEvent(new Event("change"))')
+    assert evaluate('selectedDiodeFrame().event.step === state.snapshot.diode_captures.events[1].step')
+    assert evaluate('document.getElementById("map-status").textContent.includes("Captured moment 2")')
+    evaluate('document.getElementById("diode-moment").value="current";document.getElementById("diode-moment").dispatchEvent(new Event("change"))')
+    assert evaluate('selectedDiodeFrame().maps === state.snapshot.maps')
+    evaluate('document.getElementById("diode-moment").value="0";document.getElementById("diode-moment").dispatchEvent(new Event("change"))')
     evaluate('document.getElementById("checkpoint-label").value="Browser checkpoint A"')
     click("checkpoint")
     wait('saved.length>=1 && !busy')

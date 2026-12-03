@@ -12,7 +12,7 @@ import zipfile
 import numpy as np
 
 from .config import Configuration, RF_RECORD_WINDOWS, rf_sampling
-from . import native_backend
+from . import native_backend, captures
 
 SOLVER_VERSION = "traveling-wave-normalized-4"
 CHANNELS = ["left_mirror", "right_mirror", "left_in", "left_out", "right_in",
@@ -126,7 +126,7 @@ class TravelingWaveSolver:
         self.environment = {"numpy": np.__version__, "python": platform.python_version(),
                             "backend": "numpy-cpu", "precision": "complex128/float64"}
         if self._native is not None:
-            self.environment["backend"] = "c-fftw-cpu-4"
+            self.environment["backend"] = "c-fftw-cpu-5"
             self.environment["fftw"] = self._native.diodesim_fftw_version().decode()
         self.replay_warning = None
         c = config
@@ -191,6 +191,7 @@ class TravelingWaveSolver:
         self.rf_filter_history = np.zeros((3, self.rf_group-1))
         self.rf_windows = 0
         self._analysis_cache = None
+        captures.initialize(self)
 
     def _reduce_rf_window(self, power):
         """Streaming low-pass then equal-duration intensity averages, O(N).
@@ -338,6 +339,7 @@ class TravelingWaveSolver:
             if c.temporal_substeps > 1:
                 self.plus_history[head] = self.plus
                 self.minus_history[head] = self.minus
+            captures.sample(self)
             self.output[self.step_number % len(self.output)] = output
             self.output_power[self.step_number % len(self.output)] = np.sum(np.abs(output)**2)
             # Mirror channels are explicitly symmetric-arm midpoint proxies.
@@ -356,6 +358,7 @@ class TravelingWaveSolver:
                 (ek*xx).sum(axis=1)))
             self.step_number += 1
             if self.step_number % len(self.output) == 0:
+                captures.finish(self)
                 self._record_rf_window()
                 self.profiles[:] = self.profile_sums / len(self.output)
                 self.profile_sums.fill(0)
@@ -452,6 +455,7 @@ class TravelingWaveSolver:
                          "requested_compression_gdd_ps2": compression_gdd},
             "preview": not diagnostics,
             "history": {"x": [p[0] for p in self.history], "y": [p[1] for p in self.history]},
+            "diode_captures": captures.snapshot(self, selection),
             "maps": {"plus": (np.abs(self.plus[selection])**2).tolist(),
                      "minus": (np.abs(self.minus[selection])**2).tolist(), "carriers": self.carriers[selection].tolist()},
             "axes": {"x_um": self.x_um[ix].tolist(), "z_mm": self.z_mm[iz].tolist()},
@@ -460,11 +464,12 @@ class TravelingWaveSolver:
 
     def save(self, path, *, compressed=True):
         arrays = {name: getattr(self, name) for name in
-                  ["plus", "minus", "carriers", "output", "output_power", "profiles", "profile_sums", "last_fields", "moment_sums", "moments", "plus_history", "minus_history", "rf_history", "rf_filter_history"]}
+                  ["plus", "minus", "carriers", "output", "output_power", "profiles", "profile_sums", "last_fields", "moment_sums", "moments", "plus_history", "minus_history", "rf_history", "rf_filter_history", *captures.ARRAYS]}
         metadata = {"solver": SOLVER_VERSION, "schema": 3, "config": self.config.to_dict(),
                     "environment": self.environment,
                     "step_number": self.step_number, "history": self.history, "rng": {}, "arms": {},
-                    "rf_windows": self.rf_windows}
+                    "rf_windows": self.rf_windows, "capture_events": self.capture_events,
+                    "capture_roundtrip": self.capture_roundtrip, "capture_start_step": self.capture_start_step}
         for name in ["initial", "plus", "minus"]:
             metadata["rng"][name] = getattr(self, "rng_"+name).bit_generator.state
         for name in ["left", "right"]:
@@ -487,7 +492,7 @@ class TravelingWaveSolver:
         with zipfile.ZipFile(path) as archive:
             if sum(i.file_size for i in archive.infolist()) > 900_000_000:
                 raise ValueError("Checkpoint is too large")
-            if len(archive.infolist()) not in (14, 17, 19, 20, 21):
+            if len(archive.infolist()) not in (14, 17, 19, 20, 21, 25):
                 raise ValueError("Unexpected checkpoint structure")
         with np.load(path, allow_pickle=False) as data:
             meta = json.loads(str(data["metadata"]))
@@ -543,6 +548,7 @@ class TravelingWaveSolver:
                         solver.rf_history[i] = solver._reduce_rf_window(row)
                     solver.rf_windows = valid
             # Older checkpoints have no multi-RT history; collect fresh complete RTs.
+            captures.restore(solver, data, meta)
             history = np.asarray(meta["history"], dtype=float)
             if history.size and (history.ndim != 2 or history.shape[1] != 2 or not np.isfinite(history).all()):
                 raise ValueError("Invalid checkpoint history")

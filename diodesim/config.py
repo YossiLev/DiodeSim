@@ -12,6 +12,11 @@ def rf_sampling(samples, dt_ps):
     return bins, max(1, samples//bins)
 
 
+def capture_bins(samples, dt_ps):
+    # Half the requested 10 cm temporal separation (~167 ps per candidate bin).
+    return min(samples, max(1, math.ceil(samples*dt_ps/(50/C_MM_PS))))
+
+
 @dataclass(frozen=True)
 class Configuration:
     seed: int = 42
@@ -98,6 +103,7 @@ class Configuration:
             "gain_cells": self.nz - round(self.nz * self.absorber_length_mm / self.length_mm),
             "absorber_cells": round(self.nz * self.absorber_length_mm / self.length_mm),
             "estimated_state_mb": (self.roundtrip_steps * self.nx * 16 * 2
+                                   + (capture_bins(self.roundtrip_steps, self.dt_ps)+3)*3*self.nz*self.nx*8
                                    + rf_sampling(self.roundtrip_steps, self.dt_ps)[0] * RF_RECORD_WINDOWS * 8
                                    + 3*(rf_sampling(self.roundtrip_steps, self.dt_ps)[1]-1)*8
                                    + self.nz * self.nx * 16 * (8 + 2*(self.temporal_substeps if self.temporal_substeps > 1 else 0))) / 1e6,

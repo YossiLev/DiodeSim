@@ -25,10 +25,11 @@ def test_complete_roundtrips_match_python(monkeypatch, updates):
     native.advance_roundtrips(n_roundtrips=2)
     assert native.step_number == reference.step_number == 2*reference.config.roundtrip_steps
     for name in ("plus", "minus", "carriers", "output", "output_power", "profiles",
-                 "profile_sums", "moments", "moment_sums", "last_fields", "history", "rf_history", "rf_filter_history"):
+                 "profile_sums", "moments", "moment_sums", "last_fields", "history", "rf_history", "rf_filter_history", "capture_scores", "capture_steps", "capture_maps", "capture_completed_maps"):
         np.testing.assert_allclose(getattr(native, name), getattr(reference, name),
                                    atol=1e-13, rtol=2e-10, err_msg=name)
     assert native.rf_windows == reference.rf_windows == 2
+    assert [e["step"] for e in native.capture_events] == [e["step"] for e in reference.capture_events]
     # Exact stream identity, even though FFTs differ slightly in roundoff.
     for name in ("rng_plus", "rng_minus"):
         assert getattr(native, name).bit_generator.state == getattr(reference, name).bit_generator.state

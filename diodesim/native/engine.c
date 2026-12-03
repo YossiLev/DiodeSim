@@ -36,7 +36,7 @@
 /* Linked from NumPy's sampler library; uses the existing checkpointable RNGs. */
 extern void random_standard_normal_fill(bitgen_t *, ptrdiff_t, double *);
 /* Python checks these before passing raw pointers across the ctypes boundary. */
-int diodesim_abi_version(void) {return 4;}
+int diodesim_abi_version(void) {return 5;}
 const char *diodesim_numpy_version(void) {return DIODESIM_NUMPY_VERSION;}
 extern const char fftw_version[];
 const char *diodesim_fftw_version(void) {return fftw_version;}
@@ -77,9 +77,9 @@ typedef int (*callback)(int event);
  * arms[0]/rng[0] are left-arm / plus-noise; arms[1]/rng[1] are right / minus.
  */
 typedef struct {
-    int nx,nz,nt,threads,substeps; int64_t step;
+    int nx,nz,nt,threads,substeps,capture_bins; int64_t step;
     double dt,dz,noise,extract,dx;
-    void *a[30]; Arm arms[2]; bitgen_t *rng[2]; callback call;
+    void *a[34]; Arm arms[2]; bitgen_t *rng[2]; callback call;
 } State;
 /* Persistent arrays passed through State.a (all contiguous, double precision).
  * Diode arrays are [nz][nx], flattened as i = z*nx + x; x varies fastest.
@@ -294,21 +294,43 @@ int diodesim_advance(State *s,int64_t steps) {
              */
             #pragma omp for schedule(static)
             for(int z=0;z<nz;z++) {
+                double row_total=0;
                 for(int j=0;j<nx;j++) {
                     int i=z*nx+j;
                     double ns=s->noise*sqrt(s->dt*s->substeps)*sqrt(pop[i])*stripe[j];
                     double complex np=(pn[i]+I*pn[n+i])/sqrt(2.0);
                     double complex nm=(mn[i]+I*mn[n+i])/sqrt(2.0);
                     p[i]=(work[i]/nx+ns*np)*edge[j];m[i]=(work[n+i]/nx+ns*nm)*edge[j];
+                    row_total+=power(p[i])+power(m[i]);
                     if(s->substeps>1) {
                         ((double complex *)s->a[28])[(s->step%s->substeps)*n+i]=p[i];
                         ((double complex *)s->a[29])[(s->step%s->substeps)*n+i]=m[i];
                     }
                     if(!isfinite(creal(p[i]))||!isfinite(cimag(p[i]))||!isfinite(creal(m[i]))||!isfinite(cimag(m[i]))) overflow=1;
                 }
+                ((double *)s->a[33])[z]=row_total;
             }
         }
         if(overflow) {rc=-3;goto done;}
+        /* 6b. Rank total diode intensity at EVERY step, with no Python callback.
+         * Rows were summed in the existing field update loop. Keep one paired
+         * forward/backward/population snapshot per short temporal bin. Only copy
+         * maps when that bin's record increases; Python chooses 3 separated
+         * moments at the completed RT boundary. Arrays 30/31/32/33 are respectively
+         * bin scores, absolute capture steps, maps [bins][3][nz][nx], row sums.
+         */
+        double *scores=s->a[30], *maps=s->a[32];
+        int64_t *capture_steps=s->a[31];
+        if(s->step%s->nt==0) for(int b=0;b<s->capture_bins;b++) {scores[b]=-1;capture_steps[b]=-1;}
+        double total=0;
+        for(int z=0;z<nz;z++) total+=((double *)s->a[33])[z];
+        int slot=(s->step%s->nt)*s->capture_bins/s->nt;
+        if(total>scores[slot]) {
+            scores[slot]=total;capture_steps[slot]=s->step+1;
+            double *dest=maps+(size_t)slot*3*n;
+            for(int i=0;i<n;i++) {dest[i]=power(p[i]);dest[n+i]=power(m[i]);}
+            memcpy(dest+2*n,pop,n*sizeof(double));
+        }
         /* 7a. Construct diagnostic fields; these do not feed back into the
          * propagation. Mirror fields are symmetric half-B/half-C arm PROXIES,
          * not a calibrated optical prescription. In bypass they equal lo/ro.
