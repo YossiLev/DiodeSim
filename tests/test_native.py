@@ -30,6 +30,8 @@ def test_complete_roundtrips_match_python(monkeypatch, updates):
                                    atol=1e-13, rtol=2e-10, err_msg=name)
     assert native.rf_windows == reference.rf_windows == 2
     assert [e["step"] for e in native.capture_events] == [e["step"] for e in reference.capture_events]
+    np.testing.assert_allclose(native.near_trace, reference.near_trace, atol=1e-10, rtol=2e-7)
+    np.testing.assert_allclose(native.near_completed_maps, reference.near_completed_maps, atol=1e-13, rtol=5e-7)
     # Exact stream identity, even though FFTs differ slightly in roundoff.
     for name in ("rng_plus", "rng_minus"):
         assert getattr(native, name).bit_generator.state == getattr(reference, name).bit_generator.state

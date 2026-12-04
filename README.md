@@ -136,7 +136,7 @@ instantaneous. At 21.11 seconds/RT, 1,000 RT extrapolates to about 5.9 hours;
 1,000 RT were not run. Arm bypass itself still makes little difference.
 
 Rebuild the C library and restart the server after updating. The new backend is
-`c-fftw-cpu-5` (ABI 5). The earlier pipelined-engine timings above used the
+`c-fftw-cpu-6` (ABI 6). The earlier pipelined-engine timings above used the
 reference single-sample section scheme; the optional section-delay algorithm below
 can reduce work further. Existing checkpoint states load with an environment
 warning. Same-version checkpoint continuation remains bitwise reproducible in the

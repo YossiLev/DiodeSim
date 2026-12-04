@@ -75,6 +75,13 @@ def main():
     evaluate('document.getElementById("diode-moment").value="1";document.getElementById("diode-moment").dispatchEvent(new Event("change"))')
     assert evaluate('selectedDiodeFrame().event.step === state.snapshot.diode_captures.events[1].step')
     assert evaluate('document.getElementById("map-status").textContent.includes("Captured moment 2")')
+    evaluate('location.hash="diode"')
+    wait('document.getElementById("diode").hidden === false')
+    assert evaluate('document.getElementById("slice-z").min === "-5" && document.getElementById("slice-z").max === "10"')
+    assert evaluate('selectedDiodeFrame().near.z_mm[0] < 0 && selectedDiodeFrame().near.z_mm.at(-1) > 5')
+    for z in (-2.5, 7.5):
+        evaluate(f'document.getElementById("slice-z").value="{z}";document.getElementById("slice-z").dispatchEvent(new Event("input"))')
+        assert evaluate(f'opticalSlice(selectedDiodeFrame(), {z}).every(row => row.length === 16)')
     evaluate('document.getElementById("diode-moment").value="current";document.getElementById("diode-moment").dispatchEvent(new Event("change"))')
     assert evaluate('selectedDiodeFrame().maps === state.snapshot.maps')
     evaluate('document.getElementById("diode-moment").value="0";document.getElementById("diode-moment").dispatchEvent(new Event("change"))')

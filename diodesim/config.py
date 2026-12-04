@@ -88,8 +88,34 @@ class Configuration:
         left = round((external - difference) / 2)
         return left, external - left
 
+    @property
+    def core_state_bytes(self):
+        bins, group = rf_sampling(self.roundtrip_steps, self.dt_ps)
+        return (self.roundtrip_steps*self.nx*16*2
+                + (capture_bins(self.roundtrip_steps, self.dt_ps)+3)*3*self.nz*self.nx*8
+                + bins*RF_RECORD_WINDOWS*8 + 3*(group-1)*8
+                + self.nz*self.nx*16*(8 + 2*(self.temporal_substeps if self.temporal_substeps > 1 else 0)))
+
+    @property
+    def near_cells(self):
+        return min(self.nz, 128)
+
+    @property
+    def near_sampling(self):
+        # Four complex64 facet traces, with enough history to reach behind
+        # the earliest capture in a round trip. Bound diagnostic memory.
+        travel = min(self.length_mm/(C_MM_PS*self.dt_ps), max(self.delay_steps)/2)
+        horizon = math.ceil(travel + max(0, self.temporal_substeps/2-1))
+        samples = self.roundtrip_steps + horizon
+        maps_bytes = 3*4*self.near_cells*self.nx*8
+        budget = min(64_000_000, 600_000_000 - self.core_state_bytes - maps_bytes)
+        points = max(1, budget//(32*self.nx) - 2)
+        stride = max(1, math.ceil(samples/points))
+        return stride, math.ceil(samples/stride) + 2
+
     def derived(self):
         left, right = self.delay_steps
+        _, near_slots = self.near_sampling
         return {
             "dt_ps": self.dt_ps,
             "temporal_substeps": self.temporal_substeps,
@@ -102,11 +128,8 @@ class Configuration:
             "right_delay_ps": right * self.dt_ps,
             "gain_cells": self.nz - round(self.nz * self.absorber_length_mm / self.length_mm),
             "absorber_cells": round(self.nz * self.absorber_length_mm / self.length_mm),
-            "estimated_state_mb": (self.roundtrip_steps * self.nx * 16 * 2
-                                   + (capture_bins(self.roundtrip_steps, self.dt_ps)+3)*3*self.nz*self.nx*8
-                                   + rf_sampling(self.roundtrip_steps, self.dt_ps)[0] * RF_RECORD_WINDOWS * 8
-                                   + 3*(rf_sampling(self.roundtrip_steps, self.dt_ps)[1]-1)*8
-                                   + self.nz * self.nx * 16 * (8 + 2*(self.temporal_substeps if self.temporal_substeps > 1 else 0))) / 1e6,
+            "estimated_state_mb": (self.core_state_bytes + 32*self.nx*near_slots
+                                   + 3*4*self.near_cells*self.nx*8) / 1e6,
         }
 
     def to_dict(self):
@@ -164,7 +187,7 @@ class Configuration:
             raise ValueError("Collision coordinate leaves an arm too short for the temporal filter")
         if cfg.filter_taps > 8193:
             raise ValueError("Dispersion filter needs more than 8,193 taps; reduce GDD or bandwidth")
-        if cfg.derived()["estimated_state_mb"] > 600:
+        if cfg.core_state_bytes > 600_000_000:
             raise ValueError("Estimated state exceeds the 600 MB prototype limit; reduce grid resolution")
         if cfg.gain_coefficient_mm * cfg.length_mm / cfg.nz > 2:
             raise ValueError("Gain per cell too large; refine nz or reduce gain coefficient")

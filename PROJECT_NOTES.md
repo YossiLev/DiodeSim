@@ -936,3 +936,49 @@ Final validation: **86 tests passed** after the legacy partial-RT handling was
 added. Native library built successfully; JS syntax, numeric-progress client checks,
 real-browser workflow and whitespace checks passed. Only temporary test servers
 were launched and stopped; the user's server and saved runs were left in place.
+
+## macOS editor include paths — 2026-12-04
+
+Configured local VS Code C/C++ IntelliSense for Apple Clang with the Homebrew
+libomp headers and NumPy headers from the workspace `.venv`. The machine-specific
+`.vscode/c_cpp_properties.json` is ignored by Git. The same settings passed an
+Apple Clang syntax check of `engine.c`. The editor's live diagnostics were not
+observed. Update the local NumPy include path and version define if the workspace
+Python environment changes.
+
+## Optical maps around the diode facets — 2026-12-04
+
+Extended both instantaneous optical intensity maps and the lateral slice selector
+to cover one chip length on each side. The default axes span −5 to +10 mm, with
+facets marked at 0 and 5 mm. The carrier map and strongest-moment ranking remain
+chip-only. The extension is available for selected moments and the current state.
+
+The exterior assumes clear air. Reconstruction uses complex facet traces,
+vacuum travel times, half-section timing offsets and free-space paraxial
+diffraction. Incoming fields are reconstructed from their later facet samples,
+using returns already determined by the arm buffers when needed. These
+are diagnostics only and do not change cavity propagation. Unavailable data
+are gray. The exterior uses up to 128 z cells per side and the existing x grid.
+The complex64 trace budget is 64 MB; finer time grids can be thinned for this
+display, with the recorded spacing shown in the panel. For M1200, K1, Nx32,
+the trace adds about 49 MB at ~0.097 ps sample spacing.
+
+Both engines collect facet traces; C ABI is 6 and the macOS engine was rebuilt
+with the workspace .venv. Schema-3 checkpoints now have 27 arrays including
+the traces and completed exterior intensities. Prior snapshots retain their
+inside-chip maps and show exterior data once new facet traces are collected.
+No user server or saved run was restarted or modified.
+
+Verification included the native/Python comparison, arm lookahead across a
+filter cache refill, old checkpoint loading and partial-round-trip continuation.
+The HTTP suite and Chrome smoke test passed with temporary services. The browser
+checked both exterior slices and all captured/current modes. After refining
+half-section timing, non-HTTP tests and focused timing checks were rerun.
+Next: restart the server and inspect the extended maps on a representative run.
+
+## Navigation background during calculation — 2026-12-04
+
+The left navigation pane turns dark orange during live calculation or an active
+sweep. It returns to its usual color once the server reports a pause or completion.
+The client uses existing status polls. Numerical progress events still leave the
+plots alone. No backend changes. Refresh the browser to load the updated client.

@@ -36,7 +36,7 @@
 /* Linked from NumPy's sampler library; uses the existing checkpointable RNGs. */
 extern void random_standard_normal_fill(bitgen_t *, ptrdiff_t, double *);
 /* Python checks these before passing raw pointers across the ctypes boundary. */
-int diodesim_abi_version(void) {return 5;}
+int diodesim_abi_version(void) {return 6;}
 const char *diodesim_numpy_version(void) {return DIODESIM_NUMPY_VERSION;}
 extern const char fftw_version[];
 const char *diodesim_fftw_version(void) {return fftw_version;}
@@ -77,9 +77,9 @@ typedef int (*callback)(int event);
  * arms[0]/rng[0] are left-arm / plus-noise; arms[1]/rng[1] are right / minus.
  */
 typedef struct {
-    int nx,nz,nt,threads,substeps,capture_bins; int64_t step;
+    int nx,nz,nt,threads,substeps,capture_bins,near_stride,near_slots; int64_t step;
     double dt,dz,noise,extract,dx;
-    void *a[34]; Arm arms[2]; bitgen_t *rng[2]; callback call;
+    void *a[35]; Arm arms[2]; bitgen_t *rng[2]; callback call;
 } State;
 /* Persistent arrays passed through State.a (all contiguous, double precision).
  * Diode arrays are [nz][nx], flattened as i = z*nx + x; x varies fastest.
@@ -355,6 +355,12 @@ int diodesim_advance(State *s,int64_t steps) {
          * output_near, output_far. li/lo/ri/ro/out occupy consecutive scratch rows.
          */
         memcpy(fields+2*nx,li,5*nx*sizeof(*li));memcpy(fields+7*nx,small,nx*sizeof(*small));
+        /* Bounded diagnostic history of the four facet fields in complex64. */
+        if(s->step%s->near_stride==0) {
+            size_t slot=(s->step/s->near_stride)%s->near_slots;
+            float complex *trace=(float complex *)s->a[34]+slot*4*nx;
+            for(int i=0;i<4*nx;i++) trace[i]=li[i];
+        }
         /* 7b. Momentum operator K=-i*d/dx: FFT(field)*kx, then inverse FFT.
          * Accumulate moments of the temporal mixture, rather than averaging
          * instantaneous M^2 values. Only the first seven channels need moments;

@@ -12,7 +12,7 @@ import zipfile
 import numpy as np
 
 from .config import Configuration, RF_RECORD_WINDOWS, rf_sampling
-from . import native_backend, captures
+from . import native_backend, captures, nearfield
 
 SOLVER_VERSION = "traveling-wave-normalized-4"
 CHANNELS = ["left_mirror", "right_mirror", "left_in", "left_out", "right_in",
@@ -85,20 +85,24 @@ class DelayArm:
         self.fft_size = 1 << (len(self.kernel)-1+self.block_size-1).bit_length()
         self.kernel_fft = None if delay_only else np.fft.fft(self.kernel, n=self.fft_size)[:, None]
 
-    def _refill(self):
-        """Overlap-save linear convolution, with no periodic block boundary seam."""
+    def _filtered(self, future, size, kernel_fft):
+        """Filter a block of stored inputs with the current overlap history."""
         length = len(self.kernel)
-        future = self.buffer[(self.index+np.arange(self.block_size)) % len(self.buffer)]
         if length > 1:
             past = self.history[(self.hindex-np.arange(length-1, 0, -1)) % length]
             inputs = np.concatenate((past, future), axis=0)
-            spectrum = np.fft.fft(inputs, n=self.fft_size, axis=0)
-            filtered = np.fft.ifft(spectrum*self.kernel_fft, axis=0)
-            valid = filtered[length-1:length-1+self.block_size]
+            spectrum = np.fft.fft(inputs, n=size, axis=0)
+            filtered = np.fft.ifft(spectrum*kernel_fft, axis=0)
+            valid = filtered[length-1:length-1+len(future)]
         else:
             valid = future*self.kernel[0]
         # The fixed transverse linear transform commutes with temporal filtering.
-        self.cache[:] = np.fft.ifft(np.fft.fft(valid, axis=1)*self.transfer, axis=1)
+        return np.fft.ifft(np.fft.fft(valid, axis=1)*self.transfer, axis=1)
+
+    def _refill(self):
+        """Overlap-save linear convolution, with no periodic block boundary seam."""
+        future = self.buffer[(self.index+np.arange(self.block_size)) % len(self.buffer)]
+        self.cache[:] = self._filtered(future, self.fft_size, self.kernel_fft)
         self.cache_index = 0
 
     def step(self, incoming):
@@ -118,6 +122,20 @@ class DelayArm:
         self.cache_index += 1
         return result
 
+    def preview(self, count):
+        """Read returns already determined by stored arm data, without advancing."""
+        cached = self.cache[self.cache_index:self.cache_index+count]
+        if len(cached) == count:
+            return cached.copy()
+        future = self.buffer[(self.index+np.arange(count)) % len(self.buffer)]
+        if self.delay_only:
+            return future
+        size = 1 << (len(self.kernel)+count-2).bit_length()
+        kernel_fft = self.kernel_fft if size == self.fft_size else np.fft.fft(self.kernel, n=size)[:, None]
+        fields = self._filtered(future, size, kernel_fft)
+        fields[:len(cached)] = cached
+        return fields
+
 
 class TravelingWaveSolver:
     def __init__(self, config, *, _restoring=False):
@@ -126,7 +144,7 @@ class TravelingWaveSolver:
         self.environment = {"numpy": np.__version__, "python": platform.python_version(),
                             "backend": "numpy-cpu", "precision": "complex128/float64"}
         if self._native is not None:
-            self.environment["backend"] = "c-fftw-cpu-5"
+            self.environment["backend"] = "c-fftw-cpu-6"
             self.environment["fftw"] = self._native.diodesim_fftw_version().decode()
         self.replay_warning = None
         c = config
@@ -192,6 +210,7 @@ class TravelingWaveSolver:
         self.rf_windows = 0
         self._analysis_cache = None
         captures.initialize(self)
+        nearfield.initialize(self)
 
     def _reduce_rf_window(self, power):
         """Streaming low-pass then equal-duration intensity averages, O(N).
@@ -347,6 +366,7 @@ class TravelingWaveSolver:
             rm = self.arm_field(right_out, c.right_b_m/2, c.right_c_inv_m/2)
             far = np.fft.fftshift(np.fft.fft(output, norm="ortho"))
             self.last_fields[:] = [lm, rm, left_in, left_out, right_in, right_out, output, far]
+            nearfield.record(self)
             self.profile_sums += np.abs(self.last_fields)**2
             ef = self.last_fields[:7]
             k_ef = np.fft.ifft(np.fft.fft(ef, axis=1)*self.kx, axis=1)
@@ -455,7 +475,8 @@ class TravelingWaveSolver:
                          "requested_compression_gdd_ps2": compression_gdd},
             "preview": not diagnostics,
             "history": {"x": [p[0] for p in self.history], "y": [p[1] for p in self.history]},
-            "diode_captures": captures.snapshot(self, selection),
+            "diode_captures": captures.snapshot(self, selection, diagnostics),
+            "near_field": nearfield.payload(self, nearfield.reconstruct(self, self.step_number), ix, diagnostics),
             "maps": {"plus": (np.abs(self.plus[selection])**2).tolist(),
                      "minus": (np.abs(self.minus[selection])**2).tolist(), "carriers": self.carriers[selection].tolist()},
             "axes": {"x_um": self.x_um[ix].tolist(), "z_mm": self.z_mm[iz].tolist()},
@@ -464,12 +485,13 @@ class TravelingWaveSolver:
 
     def save(self, path, *, compressed=True):
         arrays = {name: getattr(self, name) for name in
-                  ["plus", "minus", "carriers", "output", "output_power", "profiles", "profile_sums", "last_fields", "moment_sums", "moments", "plus_history", "minus_history", "rf_history", "rf_filter_history", *captures.ARRAYS]}
+                  ["plus", "minus", "carriers", "output", "output_power", "profiles", "profile_sums", "last_fields", "moment_sums", "moments", "plus_history", "minus_history", "rf_history", "rf_filter_history", *captures.ARRAYS, *nearfield.ARRAYS]}
         metadata = {"solver": SOLVER_VERSION, "schema": 3, "config": self.config.to_dict(),
                     "environment": self.environment,
                     "step_number": self.step_number, "history": self.history, "rng": {}, "arms": {},
                     "rf_windows": self.rf_windows, "capture_events": self.capture_events,
-                    "capture_roundtrip": self.capture_roundtrip, "capture_start_step": self.capture_start_step}
+                    "capture_roundtrip": self.capture_roundtrip, "capture_start_step": self.capture_start_step,
+                    "near_start_step": self.near_start_step}
         for name in ["initial", "plus", "minus"]:
             metadata["rng"][name] = getattr(self, "rng_"+name).bit_generator.state
         for name in ["left", "right"]:
@@ -492,7 +514,7 @@ class TravelingWaveSolver:
         with zipfile.ZipFile(path) as archive:
             if sum(i.file_size for i in archive.infolist()) > 900_000_000:
                 raise ValueError("Checkpoint is too large")
-            if len(archive.infolist()) not in (14, 17, 19, 20, 21, 25):
+            if len(archive.infolist()) not in (14, 17, 19, 20, 21, 25, 27):
                 raise ValueError("Unexpected checkpoint structure")
         with np.load(path, allow_pickle=False) as data:
             meta = json.loads(str(data["metadata"]))
@@ -549,6 +571,7 @@ class TravelingWaveSolver:
                     solver.rf_windows = valid
             # Older checkpoints have no multi-RT history; collect fresh complete RTs.
             captures.restore(solver, data, meta)
+            nearfield.restore(solver, data, meta)
             history = np.asarray(meta["history"], dtype=float)
             if history.size and (history.ndim != 2 or history.shape[1] != 2 or not np.isfinite(history).all()):
                 raise ValueError("Invalid checkpoint history")

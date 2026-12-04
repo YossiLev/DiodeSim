@@ -34,3 +34,4 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{ou
 @media(min-width:761px){:root[data-large-text="true"] .shell{grid-template-columns:250px minmax(0,1fr)}}
 @media(max-width:1200px){:root[data-large-text="true"] .two,:root[data-large-text="true"] .parametergrid{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:600px){.topbar-tools{justify-content:flex-start}:root[data-large-text="true"] .metrics{grid-template-columns:minmax(0,1fr)}}
+:root[data-calculating] .sidebar{background:#6e2d08}

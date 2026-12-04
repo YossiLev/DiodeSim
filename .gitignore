@@ -6,4 +6,5 @@ __pycache__/
 build/
 dist/
 .diodesim/
+/.vscode/c_cpp_properties.json
 diodesim/native/*.so

@@ -3,6 +3,7 @@ import math
 
 import numpy as np
 
+from . import nearfield
 from .config import C_MM_PS, capture_bins
 
 ARRAYS = ("capture_scores", "capture_steps", "capture_maps", "capture_completed_maps")
@@ -65,6 +66,7 @@ def finish(solver):
     for rank, slot in enumerate(chosen):
         solver.capture_completed_maps[rank] = solver.capture_maps[slot]
         step = int(solver.capture_steps[slot])
+        solver.near_completed_maps[rank] = nearfield.reconstruct(solver, step)
         forward, backward = (float(a.sum()) for a in solver.capture_maps[slot, :2])
         events.append({"step": step, "time_ns": step*c.dt_ps/1000,
                        "within_roundtrip_ps": ((step-1) % c.roundtrip_steps+1)*c.dt_ps,
@@ -74,11 +76,13 @@ def finish(solver):
     solver.capture_roundtrip = solver.step_number//c.roundtrip_steps
 
 
-def snapshot(solver, selection):
+def snapshot(solver, selection, diagnostics):
     events = []
     for i, event in enumerate(solver.capture_events):
         events.append({**event, "maps": {name: solver.capture_completed_maps[i, j][selection].tolist()
-                                        for j, name in enumerate(("plus", "minus", "carriers"))}})
+                                        for j, name in enumerate(("plus", "minus", "carriers"))},
+                       "near_field": nearfield.payload(solver, solver.near_completed_maps[i],
+                                                       selection[1].ravel(), diagnostics)})
     return {"events": events, "roundtrip": solver.capture_roundtrip,
             "minimum_separation_ps": SEPARATION_PS,
             "candidate_bin_ps": solver.config.roundtrip_steps*solver.config.dt_ps/len(solver.capture_scores),

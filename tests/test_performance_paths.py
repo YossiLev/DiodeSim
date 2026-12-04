@@ -4,6 +4,7 @@ import json
 import numpy as np
 import pytest
 
+from diodesim import captures, nearfield
 from diodesim.config import Configuration
 from diodesim.solver import DelayArm, TravelingWaveSolver
 
@@ -61,19 +62,21 @@ def test_light_snapshot_and_cached_analysis_do_not_run_temporal_ffts(monkeypatch
     solver.advance(40)
     full = solver.snapshot(compression_gdd=-2)
 
-    def forbidden(*args, **kwargs):
-        raise AssertionError("Heavy FFT requested on the live/cached path")
+    def guard(transform):
+        def checked(values, *args, **kwargs):
+            if len(values) == solver.config.roundtrip_steps:
+                raise AssertionError("Full-round-trip FFT requested on the live/cached path")
+            return transform(values, *args, **kwargs)
+        return checked
 
     with monkeypatch.context() as patch:
-        patch.setattr(np.fft, "fft", forbidden)
-        patch.setattr(np.fft, "ifft", forbidden)
-        patch.setattr(np.fft, "rfft", forbidden)
+        for name in ("fft", "ifft", "rfft"):
+            patch.setattr(np.fft, name, guard(getattr(np.fft, name)))
         assert solver.snapshot(compression_gdd=-2) == full
     solver.advance(3)
     with monkeypatch.context() as patch:
-        patch.setattr(np.fft, "fft", forbidden)
-        patch.setattr(np.fft, "ifft", forbidden)
-        patch.setattr(np.fft, "rfft", forbidden)
+        for name in ("fft", "ifft", "rfft"):
+            patch.setattr(np.fft, name, guard(getattr(np.fft, name)))
         live = solver.snapshot(compression_gdd=4, diagnostics=False)
     assert live["step"] == 43
     assert live["analysis"] == {"step": 40, "roundtrip": 40/solver.config.roundtrip_steps,
@@ -105,7 +108,7 @@ def test_imports_version_two_checkpoints_and_preserves_new_cache(tmp_path):
     solver.save(path)
     with np.load(path, allow_pickle=False) as archive:
         values = {k: archive[k].copy() for k in archive.files
-                  if k not in ("left_cache", "right_cache", "output_power", "plus_history", "minus_history", "rf_history", "rf_filter_history", "capture_scores", "capture_steps", "capture_maps", "capture_completed_maps")}
+                  if k not in ("left_cache", "right_cache", "output_power", "plus_history", "minus_history", "rf_history", "rf_filter_history", *captures.ARRAYS, *nearfield.ARRAYS)}
     meta = json.loads(str(values["metadata"]))
     meta["schema"], meta["solver"] = 1, "traveling-wave-normalized-2"
     for side in ("left", "right"):

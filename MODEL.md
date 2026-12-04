@@ -165,7 +165,7 @@ Relevant model hierarchy references from the physics discussion:
 
 ## Native CPU execution
 
-The optional `c-fftw-cpu-5` engine executes the same discrete model and time grid
+The optional `c-fftw-cpu-6` engine executes the same discrete model and time grid
 in C, using up to six OpenMP threads by default for large grids (bounded by the
 reported CPU count). FFTW3 handles transverse transforms; NumPy still refills the
 delayed arm's overlap-save caches.
@@ -206,8 +206,8 @@ updates remain enabled. This is an intentional timing experiment, not a complete
 physical free-space propagation model. Bypassing the filter also removes the
 prototype's lumped optical bandwidth constraint and can change pulse formation.
 
-Both numerical backends implement this mode. The C interface is ABI 5, backend
-`c-fftw-cpu-5`; rebuild the library after updating. The configuration is saved in
+Both numerical backends implement this mode. The C interface is ABI 6, backend
+`c-fftw-cpu-6`; rebuild the library after updating. The configuration is saved in
 checkpoints; old configurations without the field default to full arms. There is
 no conversion of an existing populated full-arm history into a delay-only run:
 choose the mode before Start new run. Mirror profiles use unchanged outgoing
@@ -326,8 +326,27 @@ optical maps share a color scale. The original instantaneous current/end state
 remains selectable. Every event reports exact integration step/time and directional
 scores. Captures are not time-averaged lateral diagnostics or output-coupler traces.
 
+The optical maps extend one chip length into each arm. The additional plot
+regions assume clear air next to each facet. At distance d, the outgoing envelope
+uses the facet at t−d/c and the incoming envelope uses it at t+d/c. Free-space
+paraxial diffraction propagates the outgoing samples forward and the incoming
+samples backward from their respective facet planes. The timestamps account for
+the half-section transit between a facet and its nearest material plane.
+Late incoming samples can be read from the existing arm buffer and filter state
+without advancing the solver. No arm optics are inferred from this diagnostic. Unavailable samples
+show as gaps, including where the estimated arm ends short of the displayed
+region. Carrier maps and moment ranking cover the chip.
+
+Exterior plots use up to 128 longitudinal cells per side and the solver's
+lateral grid. The diagnostic facet ring stores complex64 samples and uses
+linear time interpolation. It thins the recorded time grid when necessary to
+fit the memory estimate, with a maximum ring budget of 64 MB. The extra optics
+are computed for selected captures and graphical snapshots, with no solver
+feedback or new per-step Python callbacks in the C engine.
+
 Checkpoint extensions retain partial candidate bins, completed maps and timestamps
-without altering the solver equation version. New files have 25 archive entries;
-previous formats remain readable. Old checkpoints start collecting upon continuation;
+without altering the solver equation version. New files have 27 archive entries,
+including the facet history and completed exterior maps. Previous formats remain
+readable. Old checkpoints start collecting upon continuation;
 a restore partway through an RT waits for the next wholly observed RT before
-publishing moments. Native ABI is 5: rebuild and restart before using this version.
+publishing moments. Native ABI is 6. Rebuild and restart before using this version.
