@@ -97,18 +97,74 @@ function canvasContext(canvas) {
   const ratio=Math.min(devicePixelRatio||1,2);canvas.width=Math.round(rect.width*ratio);canvas.height=Math.round(rect.height*ratio);
   const ctx=canvas.getContext("2d");ctx.scale(ratio,ratio);return {ctx,w:rect.width,h:rect.height};
 }
-function chart(id, series, xlabel, ylabel="Normalized value", bounds=null) {
+function chart(id, series, xlabel, ylabel="Normalized value", bounds=null, xGrid=null) {
   const canvas=$(id),p=canvasContext(canvas);if(!p)return;const {ctx,w,h}=p,l=62*textScale,r=18*textScale,t=28*textScale,b=44*textScale;
   let xmin=Infinity,xmax=-Infinity,ymin=Infinity,ymax=-Infinity;
   for(const a of series){for(const v of a.x||[]){if(Number.isFinite(v)){xmin=Math.min(xmin,v);xmax=Math.max(xmax,v);}}for(const v of a.y||[]){if(Number.isFinite(v)){ymin=Math.min(ymin,v);ymax=Math.max(ymax,v);}}}
   if(bounds) [xmin,xmax,ymin,ymax]=bounds;
+  const hasRange=Number.isFinite(xmin)&&xmin<xmax;
   if(!Number.isFinite(xmin)){xmin=0;xmax=1;ymin=0;ymax=1;}if(xmin===xmax)xmax=xmin+1;
   if(ymin>=0)ymin=0;if(ymin===ymax)ymax=ymin+1;
   ctx.clearRect(0,0,w,h);ctx.font=`${10*textScale}px system-ui`;ctx.lineWidth=1;
-  for(let i=0;i<5;i++){let y=t+(h-t-b)*i/4;ctx.strokeStyle="#e6eef0";ctx.beginPath();ctx.moveTo(l,y);ctx.lineTo(w-r,y);ctx.stroke();ctx.fillStyle="#748693";ctx.textAlign="right";ctx.fillText(fmt(ymax-(ymax-ymin)*i/4,2),l-9,y+3);let x=l+(w-l-r)*i/4;ctx.textAlign="center";ctx.fillText(fmt(xmin+(xmax-xmin)*i/4,2),x,h-25*textScale);}
+  ctx.strokeStyle="#e6eef0";ctx.fillStyle="#748693";
+  for(let i=0;i<5;i++){
+    const y=t+(h-t-b)*i/4;
+    ctx.beginPath();ctx.moveTo(l,y);ctx.lineTo(w-r,y);ctx.stroke();
+    ctx.textAlign="right";ctx.fillText(fmt(ymax-(ymax-ymin)*i/4,2),l-9,y+3);
+  }
+  const plotWidth=w-l-r;
+  const ticks=xGrid?(hasRange?xGrid(xmin,xmax,plotWidth):[]):Array.from({length:5},(_,i)=>{
+    const value=xmin+(xmax-xmin)*i/4;
+    return {value,label:fmt(value,2)};
+  });
+  ctx.textAlign="center";
+  for(const {value,label} of ticks){
+    const x=l+(value-xmin)/(xmax-xmin)*plotWidth;
+    if(xGrid){ctx.beginPath();ctx.moveTo(x,t);ctx.lineTo(x,h-b);ctx.stroke();}
+    ctx.fillText(label,x,h-25*textScale);
+  }
   ctx.fillStyle="#617c89";ctx.textAlign="left";ctx.fillText(ylabel,l,14*textScale);ctx.textAlign="center";ctx.fillText(xlabel,l+(w-l-r)/2,h-7*textScale);
   ctx.save();ctx.beginPath();ctx.rect(l,t,w-l-r,h-t-b);ctx.clip();
   series.forEach((a,index)=>{ctx.strokeStyle=a.color||colors[index%3];ctx.lineWidth=1.7;ctx.beginPath();let started=false;for(let i=0;i<(a.x||[]).length;i++){if(!Number.isFinite(a.y[i])){started=false;continue;}const x=l+(a.x[i]-xmin)/(xmax-xmin)*(w-l-r),y=t+(ymax-a.y[i])/(ymax-ymin)*(h-t-b);if(started)ctx.lineTo(x,y);else{ctx.moveTo(x,y);started=true;}}ctx.stroke();});ctx.restore();
+}
+function wavelengthSpectrum(spectrum, carrierNm) {
+  const lightSpeedNmTHz=299792.458;
+  const carrierTHz=lightSpeedNmTHz/carrierNm;
+  const result={x:[],y:[]};
+  // Increasing frequency corresponds to decreasing wavelength.
+  for(let i=spectrum.x.length-1;i>=0;i--){
+    const frequency=carrierTHz+spectrum.x[i];
+    const wavelength=lightSpeedNmTHz/frequency;
+    if(frequency>0&&Number.isFinite(wavelength)){
+      result.x.push(wavelength);
+      result.y.push(spectrum.y[i]);
+    }
+  }
+  return result;
+}
+function wavelengthTicks(min,max,width) {
+  const span=max-min;
+  const intervals=Math.max(3,Math.floor(width/(70*textScale)));
+  // Prefer whole-nanometer lines when they fit. Use 1/2/5 intervals at other scales.
+  const spacing=Math.max(span/intervals,span>=2?1:0);
+  const scale=10**Math.floor(Math.log10(spacing));
+  const step=[1,2,5,10].map(n=>n*scale).find(n=>n>=spacing);
+  const digits=Math.min(20,Math.max(0,-Math.floor(Math.log10(step))));
+  const first=Math.ceil(min/step);
+  const count=Math.floor(max/step)-first+1;
+  return Array.from({length:count},(_,i)=>{
+    const value=(first+i)*step;
+    return {value,label:value.toLocaleString(undefined,{maximumFractionDigits:digits})};
+  });
+}
+function drawOpticalSpectrum() {
+  if(!state?.snapshot)return;
+  const {spectrum,config}=state.snapshot;
+  const wavelength=$("spectrum-axis").value==="wavelength";
+  const xlabel=wavelength?"Wavelength (nm)":"Frequency offset (THz)";
+  $("spectrum-chart").setAttribute("aria-label",`Optical spectrum · ${xlabel}`);
+  const series=wavelength?wavelengthSpectrum(spectrum,config.wavelength_nm):spectrum;
+  chart("spectrum-chart",[series],xlabel,"Relative power (dB)",null,wavelength?wavelengthTicks:null);
 }
 function matrixPeak(data){let peak=1e-30;for(const row of data)if(row)for(const value of row)if(value>peak)peak=value;return peak;}
 function paintMapBand(ctx,data,nx,peak,x,y,width,height){
@@ -202,7 +258,8 @@ function drawAll(){
   const peak=Math.max(...plus,...minus,1e-30);
   const profiles=[plus,minus].map((values,index)=>({x:values.length?s.axes.x_um:[],y:values.map(v=>v/peak),color:colors[index]}));
   chart("slice-chart",profiles,"Lateral position (μm)",plus.length||minus.length?"Intensity · teal +z / orange −z":"Field data unavailable at this position");
-  chart("spectrum-chart",[s.spectrum],"Frequency offset (THz)","Relative power (dB)");chart("rf-chart",[s.rf],"Frequency (GHz)","Relative power (dB)",[0,1,-120,0]);chart("compression-chart",[s.pulse,s.compressed],"Local time (ps)","Teal: output · orange: compressed");chart("ac-chart",[s.autocorrelation],"Delay (ps)","Normalized autocorrelation");
+  drawOpticalSpectrum();
+  chart("rf-chart",[s.rf],"Frequency (GHz)","Relative power (dB)",[0,1,-120,0]);chart("compression-chart",[s.pulse,s.compressed],"Local time (ps)","Teal: output · orange: compressed");chart("ac-chart",[s.autocorrelation],"Delay (ps)","Normalized autocorrelation");
   const channel=s.channels[$("observation").value];chart("spatial-chart",[channel],channel.unit==="mrad"?"Lateral angle (mrad)":"Lateral position (μm)");
   if(studyState){const done=(studyState.completed||[]).filter(j=>j.run);chart("sweep-chart",[{x:done.map(j=>j.value),y:done.map(j=>j.run.metrics.output_energy_au)}],studyState.plan?.parameter||"Parameter","Output energy (a.u.)");}
   if(comparison)drawComparison();
@@ -221,6 +278,8 @@ function renderProgress(){
 function renderCalculationStatus(){
   const calculating=state?.status==="running"||studyState?.status==="running"||studyState?.status==="pausing";
   document.documentElement.toggleAttribute("data-calculating",calculating);
+  const icon=$("tab-icon"),path=calculating?"/favicon-calculating.svg":"/favicon.svg";
+  if(icon.getAttribute("href")!==path)icon.setAttribute("href",path);
 }
 function render(){
   if(!state?.snapshot)return;const s=state.snapshot,c=s.config,d=s.derived,m=s.metrics;
@@ -290,6 +349,7 @@ bind("save-config",async()=>{const v=await api("/api/validate",{config:readDraft
 $("import-config").onchange=e=>action(async()=>{const f=e.target.files[0];if(!f)return;const config=JSON.parse(await f.text());const v=await api("/api/validate",{config});draft=v.config;buildForm();showEstimate(v.derived);message("Configuration loaded as a draft. Start new run to apply it.");e.target.value="";});
 bind("reset-draft",async()=>{draft={...defaults};buildForm();message("Draft restored to defaults. Current run is unchanged.");});
 bind("analyze",analyze);$("m2").onchange=()=>action(analyze);
+$("spectrum-axis").onchange=drawOpticalSpectrum;
 $("diode-moment").onchange=()=>{diodeMoment=$("diode-moment").value;drawAll();};
 $("observation").onchange=render;$("slice-z").oninput=()=>{$("slice-label").textContent=Number($("slice-z").value).toFixed(2)+" mm";drawAll();};
 $("fixed-scale").onchange=()=>{fixedMapPeak=$("fixed-scale").checked&&state?.snapshot?opticalPeak(selectedDiodeFrame()):null;drawAll();};

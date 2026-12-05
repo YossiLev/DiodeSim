@@ -982,3 +982,43 @@ The left navigation pane turns dark orange during live calculation or an active
 sweep. It returns to its usual color once the server reports a pause or completion.
 The client uses existing status polls. Numerical progress events still leave the
 plots alone. No backend changes. Refresh the browser to load the updated client.
+
+## Optical spectrum wavelength view — 2026-12-04
+
+Output diagnostics has a horizontal-axis selector for the optical spectrum.
+Frequency offset in THz is the default. Wavelength in nm uses the active
+snapshot's carrier wavelength and displays the existing relative power per FFT
+bin in increasing wavelength order. Vertical grid lines are 1 nm apart where
+they fit, with finer or coarser spacing selected according to range and plot
+width. The selector redraws the current optical plot in the browser. Spectrum
+exports and saved-run comparisons retain their frequency-axis data.
+
+All 91 pytest tests passed, and the browser smoke test exercised both modes.
+Focused JavaScript checks verified conversion, ordering, rejection of nonpositive
+absolute frequencies, and grid spacing for narrow and wide ranges. No outstanding
+issue was identified for the selector. Refresh the browser to load the control
+on an existing server.
+
+## Browser tab icon during calculation — 2026-12-05
+
+The browser tab uses an orange version of the DiodeSim icon during an active
+simulation or sweep. The icon follows the same polled status as the sidebar
+and returns to its usual color on pause or completion. The client changes the
+favicon URL only when the indicator changes. Inactive tabs may update later
+when the browser slows background polling. Refresh the page to load the icon
+switching on an existing server.
+
+The client progress test covers icon switching, active sweep states, and
+repeated in-progress polls. A two-tab Chrome check verified that Chrome
+fetched the orange icon and the app restored the normal icon after completion
+while the other tab was active.
+
+## macOS and Linux run guide — 2026-12-05
+
+Added `HOW_TO_RUN.md` with project environment setup, local startup and
+checkpoint instructions, the optional native build, sleep prevention, and
+performance checks. The guide uses the project virtual environment for both
+build and launch. Debian is the Linux package example, and the Linux
+keep-awake command applies to systemd-based machines. No application changes
+are required. Checked shell syntax and the server's documented command-line
+flags. The guide is the starting point for setup on another machine.

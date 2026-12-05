@@ -1,0 +1,118 @@
+# Run DiodeSim on macOS or Linux
+
+## Start the server
+
+Run these commands from the DiodeSim project directory. The server requires
+Python 3.10 or later and NumPy. For a fresh checkout, set up a local environment
+once on each machine.
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -e .
+```
+
+Start the server with the project's Python environment.
+
+```bash
+.venv/bin/python -m diodesim
+```
+
+Open [DiodeSim](http://127.0.0.1:8765) in a browser on the same machine. The server
+binds to localhost. If port 8765 is busy or you want to choose a different
+directory for saved runs, use the options below and open port 8766 in the browser.
+
+```bash
+.venv/bin/python -m diodesim --port 8766 --data-dir /path/to/saved-runs
+```
+
+Saved runs go to `.diodesim/runs/` relative to the launch directory by default.
+To keep a run across a restart, pause it, wait for the round-trip boundary, and
+save a checkpoint before pressing **Ctrl+C** in the server terminal. Completed
+sweep jobs have their own checkpoints. Restarting discards the sweep queue.
+
+## Build the optional C / FFTW CPU engine
+
+DiodeSim automatically selects a compatible native build and falls back to
+NumPy when one is unavailable. For compute-heavy runs, check the sidebar for
+**C / FFTW CPU engine**.
+
+### macOS
+
+Install the Xcode Command Line Tools if needed. Use Homebrew and Python built
+for the same CPU architecture.
+
+```bash
+xcode-select --install
+brew install fftw libomp
+```
+
+### Linux
+
+Install an OpenMP-capable C compiler and the double-precision FFTW3 runtime
+(`libfftw3.so.3`). On Debian, the following command installs both.
+[Debian compiler packages](https://packages.debian.org/stable/build-essential) ·
+[Debian FFTW runtime](https://packages.debian.org/stable/libfftw3-double3)
+
+```bash
+sudo apt install build-essential libfftw3-double3
+```
+
+### Build and launch
+
+On either platform, build with the same Python environment you use to launch
+the server. Rebuild after changing NumPy, editing the native engine, or moving
+to another machine. Restart the server after rebuilding.
+
+```bash
+.venv/bin/python -m diodesim.build_native
+DIODESIM_BACKEND=c .venv/bin/python -m diodesim
+```
+
+`DIODESIM_BACKEND=c` requires the native engine and reports an error when it is
+unavailable. Use `DIODESIM_BACKEND=python` to select NumPy explicitly.
+`DIODESIM_THREADS` sets the native thread count from 1 to 32. By default it uses
+up to six threads, limited by the CPU count, and small grids run serially.
+
+## Keep the server awake during long runs
+
+DiodeSim computes in a separate worker process. A background browser tab can
+delay progress and tab-icon updates. Calculation continues while the server
+machine is awake, even if its display turns off. A system suspend stops
+simulation progress until the machine wakes.
+[Apple sleep settings](https://support.apple.com/en-ie/guide/mac-help/mchle41a6ccd/mac) ·
+[Linux sleep states](https://docs.kernel.org/admin-guide/pm/sleep-states.html)
+
+### macOS
+
+Keep the MacBook lid open and use this command in place of the normal launch
+command. `caffeinate -i` prevents idle system sleep until the server exits.
+See `man caffeinate` for details.
+
+```bash
+caffeinate -i .venv/bin/python -m diodesim
+```
+
+### Linux
+
+On a systemd-based Linux machine, use this command to inhibit idle and sleep
+actions while the server is running.
+[systemd-inhibit documentation](https://www.freedesktop.org/software/systemd/man/latest/systemd-inhibit.html)
+
+```bash
+systemd-inhibit --what=idle:sleep --why="DiodeSim running" \
+  .venv/bin/python -m diodesim
+```
+
+## Check a slow run
+
+- Check the engine in the sidebar and compare seconds per round trip using the
+  same grid and settings. Switching operating systems alone gives no predictable
+  speedup.
+- Check the numerical grid. With the default stepping scheme, doubling
+  longitudinal cells roughly quadruples the work per round trip.
+- Look for competing CPU use, including simultaneous sweeps, and for memory
+  pressure or swapping. Sustained CPU load can also make the machine hot enough
+  to reduce available CPU performance. On macOS, Activity Monitor shows CPU use
+  and memory pressure. [CPU activity](https://support.apple.com/guide/activity-monitor/view-cpu-activity-actmntr43452/mac) ·
+  [Memory usage](https://support.apple.com/en-au/guide/activity-monitor/-actmntr1004/mac) ·
+  [CPU temperature management](https://support.apple.com/en-us/102172)

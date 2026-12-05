@@ -6,6 +6,12 @@ const vm = require("node:vm");
 const source = fs.readFileSync("diodesim/web/app.js", "utf8");
 const elements = new Map();
 const rootAttributes = new Set();
+const iconChanges = [];
+let iconPath = "/favicon.svg";
+elements.set("tab-icon", {
+  getAttribute: () => iconPath,
+  setAttribute: (_, path) => {iconPath = path; iconChanges.push(path);},
+});
 const paths = [];
 let draws = 0;
 const first = {step:0, fractional_roundtrip:0, time_ns:0};
@@ -32,6 +38,7 @@ vm.runInContext("let state, studyState; let busy=false;"+
   await vm.runInContext("refreshState()", context);
   assert.equal(draws, 1);
   assert.equal(rootAttributes.has("data-calculating"), true);
+  assert.equal(iconPath, "/favicon-calculating.svg");
   await vm.runInContext("refreshState()", context);
   assert.equal(draws, 1, "Numeric update must not redraw graphs");
   assert.equal(rootAttributes.has("data-calculating"), true);
@@ -41,10 +48,12 @@ vm.runInContext("let state, studyState; let busy=false;"+
   await vm.runInContext("refreshState()", context);
   assert.equal(draws, 2, "Final snapshot must redraw graphs");
   assert.equal(rootAttributes.has("data-calculating"), false);
+  assert.deepEqual(iconChanges, ["/favicon-calculating.svg", "/favicon.svg"]);
   assert.equal(vm.runInContext("state.snapshot.step", context), 100);
   for (const [status, active] of [["running", true], ["pausing", true], ["paused", false], ["complete", false]]) {
     vm.runInContext(`studyState = {status: ${JSON.stringify(status)}}; renderCalculationStatus()`, context);
     assert.equal(rootAttributes.has("data-calculating"), active, `Sweep status: ${status}`);
+    assert.equal(iconPath, active ? "/favicon-calculating.svg" : "/favicon.svg", `Sweep tab icon: ${status}`);
   }
   assert.deepEqual(paths, ["/api/state", "/api/state?since_snapshot=a", "/api/state?since_snapshot=a"]);
   console.log("Client numeric progress / graphical revision checks passed");

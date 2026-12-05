@@ -101,6 +101,13 @@ def main():
     evaluate(f'''(async()=>{{const blob=await (await fetch("/api/checkpoints/{first_id}")).arrayBuffer();await api("/api/import",blob,true);await refreshState();}})()''')
     assert evaluate('state.snapshot.roundtrip') == 1
     evaluate('location.hash="diagnostics"')
+    wait('document.getElementById("diagnostics").hidden === false')
+    assert evaluate('$("spectrum-axis").value') == "frequency"
+    evaluate('$("spectrum-axis").value="wavelength";$("spectrum-axis").dispatchEvent(new Event("change"))')
+    assert evaluate('$("spectrum-chart").getAttribute("aria-label")') == "Optical spectrum · Wavelength (nm)"
+    assert evaluate('wavelengthSpectrum({x:[0],y:[0]},state.snapshot.config.wavelength_nm).x[0]') == 1064
+    evaluate('$("spectrum-axis").value="frequency";$("spectrum-axis").dispatchEvent(new Event("change"))')
+    assert evaluate('$("spectrum-chart").getAttribute("aria-label")') == "Optical spectrum · Frequency offset (THz)"
     click("m2")
     wait('state?.snapshot?.metrics?.m2_output !== null && !busy')
     for name in ["overview", "diode", "diagnostics", "setup", "studies"]:
