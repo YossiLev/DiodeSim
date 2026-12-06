@@ -350,3 +350,90 @@ including the facet history and completed exterior maps. Previous formats remain
 readable. Old checkpoints start collecting upon continuation;
 a restore partway through an RT waits for the next wholly observed RT before
 publishing moments. Native ABI is 6. Rebuild and restart before using this version.
+
+
+### Independent Gaussian optical geometry bench (2026-12-06)
+
+The Optics test bed is client-only and uses `optics-model.js` (pure math) plus
+`optics.js` (UI/SVG). It does not change the diode solver, B/C arm approximation,
+exterior reconstruction, checkpoints, C code or simulated optical fields. Slow
+and fast are spatial axes of one astigmatic beam, not orthogonal polarization
+states. Each axis and arm launches an independent M²=1 Gaussian waist at its
+facet. The guided region inside the chip is shaded and untraced.
+
+All optical lengths in the model are millimeters; vacuum wavelength is converted
+from nm and source radius from µm. For source half-angle θ in radians, w0=λ/(πθ),
+zR=πw0²/λ, q0=i zR. Angle input can mean full or half angle; in waist mode θ is
+derived instead. Physical aperture width/height do not automatically determine w0
+or truncate the beam. In particular the initial 30° full fast divergence implies
+~2.59 µm Gaussian diameter at 1064 nm, not a 1 µm diameter. These quantities need
+experimental interpretation; the UI flags the mismatch, rather than imposing
+incompatible ideal-Gaussian inputs.
+
+Air travel over d uses q→q+d; a thin lens uses 1/q→1/q−1/f. Radius is
+w²=(λ/π)|q|²/Im(q); the envelope is ±w at 1/e² peak intensity. Every lens has a
+position from its own facet, focal length and type. Spherical lenses act on both
+axes, cylindrical on the selected powered axis, and removed lenses are identities.
+Active lenses are sorted by position. Negative focal lengths are supported.
+Each arm is traced to the flat mirror and back through the lenses in reverse
+order, using positive travel distances in the returning propagation frame. The
+flat mirror contributes identity in unfolded coordinates, not q-conjugation;
+a diverging beam does not automatically retrace itself. Round-trip matrices
+multiply those propagation/lens operations in order; results are not asserted to
+be resonator eigenmodes or proof of stability/mode matching.
+
+SVG longitudinal positions use a shared physical axis centered in the diode;
+left/right facets are −L/2 and +L/2. Beam widths are analytic Gaussian radii sampled
+along each segment, with adaptive points near real waists and Rayleigh ranges.
+Transverse enlargement is stated numerically; equal-mm drawing mode is available.
+Symbols for lenses do not imply a measured clear aperture. Hover reports the
+nearest plotted sample, not an exact continuous probe. Separate optical settings
+persist in localStorage (`diodesim.optics.v1`) and separate optics JSON files.
+
+Limitations: scalar paraxial ideal thin lenses in air, centered normal-incidence
+flat mirrors, no high-NA/vector corrections, aberrations, finite clear apertures,
+clipping loss, facet refraction or astigmatic source-waist offsets. No intra-chip
+propagation, gain, grating dispersion or automatic cavity eigenmode calculation.
+Large fast-axis angles are explicitly approximate. Reference for Gaussian width,
+divergence and lens conventions: [Edmund Optics Gaussian beam propagation](https://www.edmundoptics.com/knowledge-center/application-notes/lasers/gaussian-beam-propagation/).
+
+
+#### Arm timing, one-way matrices and pulse meetings (2026-12-06)
+
+Each arm trace now retains `oneWayMatrix` at the air-side mirror plane, before
+return propagation; existing `matrix` remains the complete air-side facet→mirror→
+same-facet map. They include free segments and all active lenses for that axis.
+For future SI integration, B[m] = B[mm]/1000 and C[m⁻¹] = 1000 C[mm⁻¹]; no such
+integration is performed here. Gaussian q at the mirror agrees with applying the
+one-way matrix; the returning q agrees with the full round-trip map.
+
+Let aL,aR be the respective positive facet-to-mirror air distances, L the chip
+length, ng the independently editable diode group index, c=0.299792458 mm/ps.
+Geometrical arm return delays are 2aL/c and 2aR/c; one-way arm times are a/c.
+The chip transit is ng L/c and full cavity period T=2S/c, where
+S=aL+ng L+aR is the group-optical distance between mirrors. Changing ideal thin
+lens position or focal length at fixed mirror position changes matrices but not
+these axial delays. Lens thickness, air-index correction, glass/coating/grating
+and gain-dependent group delays are outside this model.
+
+For two persistent equal-speed pulse centers separated by fT in the unfolded
+cavity ring (0<f<1), folding the ring at its mirrors yields physical meetings at
+group-optical positions s=fS and s=(1−f)S measured from the left mirror. They merge
+at S/2 when f=0.5. This is a kinematic assumption, not a predicted pulse phase or
+simulation result. User explicitly requested adjustable spacing, rather than a
+fixed half-round-trip assumption; 0.5 remains only an initial editable example.
+The two locations for f≠0.5 alternate during circulation; ordering the table by
+position does not specify the first collision time without an absolute phase.
+
+The conversion to physical z, with diode center0, is piecewise:
+- s<aL: z=−L/2+s−aL (left arm).
+- aL≤s≤aL+ng L: z=−L/2+(s−aL)/ng (chip).
+- s>aL+ng L: z=L/2+s−aL−ng L (right arm).
+Facet cases are labeled explicitly. With equal-spacing f=0.5 and a meeting inside
+the chip, z=(aR−aL)/(2ng). Large arm asymmetry moves the midpoint outside the chip;
+the position is not clipped to a facet. Pink dotted lines mark predicted meetings
+in both axis views, subject to the chosen longitudinal viewport.
+
+Version-1 optics files without timing parameters receive ng=3.5 and f=0.5 without
+resetting their lens/mirror settings. This is entirely browser-side; main solver
+configuration, arm delay rings, C ABI and simulation timing are unchanged.

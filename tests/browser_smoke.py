@@ -110,7 +110,7 @@ def main():
     assert evaluate('$("spectrum-chart").getAttribute("aria-label")') == "Optical spectrum · Frequency offset (THz)"
     click("m2")
     wait('state?.snapshot?.metrics?.m2_output !== null && !busy')
-    for name in ["overview", "diode", "diagnostics", "setup", "studies"]:
+    for name in ["overview", "diode", "diagnostics", "setup", "studies", "optics"]:
         evaluate(f'location.hash={json.dumps(name)}')
         wait(f'document.getElementById({json.dumps(name)}).hidden===false')
         overflow = evaluate('document.documentElement.scrollWidth > innerWidth+2')
@@ -129,7 +129,7 @@ def main():
     Path("/tmp/diodesim-browser-checked.png").write_bytes(base64.b64decode(screenshot["data"]))
     assert not errors, errors
     ws.close()
-    print("Browser PASS: start, increment, orientation, checkpoint save/load/import, M², five views, comparison, sweep; no JS exceptions.")
+    print("Browser PASS: start, increment, orientation, checkpoint save/load/import, M², six views, comparison, sweep; no JS exceptions.")
 
 
 if __name__ == "__main__":

@@ -35,3 +35,33 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{ou
 @media(max-width:1200px){:root[data-large-text="true"] .two,:root[data-large-text="true"] .parametergrid{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:600px){.topbar-tools{justify-content:flex-start}:root[data-large-text="true"] .metrics{grid-template-columns:minmax(0,1fr)}}
 :root[data-calculating] .sidebar{background:#6e2d08}
+
+/* Independent optical geometry workbench. */
+.optics-view #simulation-actions,.optics-view #simulation-runbar,.optics-view #model-notice,.optics-view #saved-panel{display:none}
+.optics-tools{flex-wrap:wrap;margin:16px 0}
+.optics-subhead{margin:12px 0 0;border-top:1px solid var(--line);padding-top:14px}
+.optics-drawing{display:block;width:100%;height:350px;touch-action:pan-y}
+.optics-drawing text{font-family:system-ui,sans-serif}
+.optics-view-controls{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;align-items:end}
+.optics-view-controls label{color:var(--ink)}
+#optics .optics-source-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+#optics-probe{min-height:3em;margin-top:16px;font-variant-numeric:tabular-nums}
+#optics-error{margin-top:14px}
+#optics-warnings p+p{margin-top:8px}
+@media(max-width:1100px){.optics-view-controls,#optics .optics-source-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:650px){.optics-view-controls,#optics .optics-source-grid{grid-template-columns:minmax(0,1fr)}}
+
+.optics-workbench{display:grid;grid-template-columns:340px minmax(0,1fr);gap:18px;align-items:start}
+.optics-settings{position:sticky;top:16px;max-height:calc(100vh - 32px);overflow-y:auto;scrollbar-gutter:stable;padding-right:3px}
+.optics-settings .card+.card{margin-top:18px}
+.optics-results{min-width:0}
+#optics .optics-settings .parametergrid{grid-template-columns:repeat(2,minmax(0,1fr))}
+.optics-workbench .optics-view-controls{grid-template-columns:repeat(2,minmax(0,1fr))}
+:root[data-large-text="true"] .optics-workbench{grid-template-columns:380px minmax(0,1fr)}
+@media(max-width:1250px){.optics-workbench,:root[data-large-text="true"] .optics-workbench{grid-template-columns:minmax(0,1fr)}.optics-settings{position:static;max-height:65vh;margin-bottom:0}.optics-settings .card{margin-bottom:12px}}
+@media(max-width:650px){#optics .optics-settings .parametergrid,.optics-workbench .optics-view-controls{grid-template-columns:minmax(0,1fr)}}
+
+.optics-matrix{display:grid;grid-template-columns:repeat(2,minmax(125px,1fr));gap:6px 16px;border-left:2px solid #b8cbd3;border-right:2px solid #b8cbd3;padding:8px;font-variant-numeric:tabular-nums}
+.optics-matrix span{white-space:nowrap}
+.optics-matrix-table td{vertical-align:middle}
+.optics-meetings{border-left:3px solid #ae3571;background:#fbf4f8;padding:10px 12px;margin:12px 0;font-size:calc(13px * var(--text-scale))}

@@ -1,6 +1,6 @@
 # DiodeSim — project and physics handoff
 
-Last updated: 2026-12-03 (Asia/Jerusalem).
+Last updated: 2026-12-06 (Asia/Jerusalem).
 
 ## Purpose and current stage
 
@@ -1022,3 +1022,127 @@ build and launch. Debian is the Linux package example, and the Linux
 keep-awake command applies to systemd-based machines. No application changes
 are required. Checked shell syntax and the server's documented command-line
 flags. The guide is the starting point for setup on another machine.
+
+
+## Independent optical geometry workbench — 2026-12-06
+
+User requested an initially independent tab to investigate spherical/cylindrical
+lens and flat-mirror geometry in both arms, with slow horizontal and fast vertical
+Gaussian beam views. Implemented **06 · Optics test bed**. No solver, server API,
+C ABI, propagation or checkpoint changes. Refresh the browser; no native rebuild
+or server restart is necessary for this frontend change.
+
+Clarification: asked whether ~30° fast divergence is full or half angle. User
+answered **not yet known; keep adjustable**. The tab defaults to 30° full 1/e²
+angle and allows interpreting the entered values as full or half angles. These
+are two transverse axes of one beam, not two polarizations. All defaults beyond
+known chip/wavelength/8mm focal length are illustrative, explicitly labeled.
+
+Implementation:
+- `diodesim/web/optics-model.js`: pure standalone q/ABCD model (also Node-testable).
+  Waist at each facet, M²=1, paraxial air propagation, ideal thin lenses, flat
+  mirror followed by return through lenses in reverse physical order. Four
+  independent source/axis combinations; cylinders default to slow-axis power.
+- `optics.js`: independent UI, SVG Gaussian envelopes with adaptive waist samples,
+  editable controls and no network/API calls. Persists localStorage key
+  `diodesim.optics.v1`; exports/imports separate optics JSON. Invalid inputs retain
+  the last valid drawing. Global simulation mutation controls are hidden in this
+  tab, and geometry still works if the simulation API is unavailable.
+- Editable wavelength, diode length, physical full opening width/height, per-arm
+  mirror distance, per-arm/per-axis divergence or waist radius, and two lens slots
+  with type, powered axis, position and focal length. Positions are positive
+  outward distances from each own facet; negative focal lengths are supported.
+  Lens order follows position, not slot index. Copy-left-to-right button included.
+- Physical aperture size is not automatically Gaussian waist size. At 1064nm,
+  30° full paraxial Gaussian divergence implies diameter~2.59µm, not1µm. The UI
+  explains the linked waist/divergence and flags mode/opening mismatch. High-angle
+  fast-axis predictions are approximate; no claim of high-NA or vector accuracy.
+- Settings panel scrolls independently alongside the drawings on wide screens;
+  responsive single-column layout on narrower screens. Both axes show solid
+  outgoing and dashed orange reflected-return envelopes, both mirrors and lens
+  positions. Inactive-axis cylinders are gray dashed. Boundaries are ±w at1/e²
+  peak intensity. Lens icon heights are schematic, not clear apertures.
+- Whole-cavity/facet-region views, optional shared transverse scale and true equal
+  mm aspect ratio vs explicitly stated transverse enlargement. Numerical readings
+  show source diameter/full divergence, mirror outgoing diameter, return diameter
+  at facet and round-trip ABCD matrices. Hover uses nearest plotted beam sample.
+- Source is assumed to have its waist at the facet. Chip interior is shaded and
+  untraced (waveguide geometry not modeled). This is launched-beam propagation,
+  not an eigenmode, stability or mode-matching solver. No apertures/aberrations,
+  refractive facet model, diode gain, temporal dispersion or grating optics yet.
+
+Validation: `node tests/optics_model.js` covers analytic free propagation, flat
+return over twice the arm length, thin-lens q law/width continuity, ABCD equivalence
+and determinant, cylinder axis isolation, independent arms, input conventions,
+source/aperture distinction, ordering and invalid geometry. Existing client progress
+checks and six HTTP tests passed. Headless Chrome passed both the existing complete
+simulation workflow (now six tabs) and new `tests/browser_optics.py`: independent
+edits leave server step/config unchanged, lenses affect the correct axes, invalid
+input retains drawing, full/half convention, return/view/aspect settings, copy,
+local storage/reload, 1700/1100/390px layouts, 30%-larger text and blocked API mode.
+No JS exceptions. Inspected `/tmp/diodesim-optics-browser.png` visually. Test servers
+and Chrome were isolated; user's server/saved runs were untouched. Browser tests
+require websocket-client and Chrome CDP, same as existing smoke test.
+
+README.md and MODEL.md describe usage and assumptions, with a primary optics-vendor
+reference for Gaussian conventions. No new dependencies or backend rebuild.
+Next: user review/tune measured lens positions, angle conventions, source waist
+and any astigmatic offsets. Add calibrated lens/NA or cavity-mode analysis only
+after deciding the optical prescription and required model accuracy.
+
+
+## Optical arm delays, ABCD results and meetings — 2026-12-06
+
+User requested derived results from the independent optical geometry: facet exit
+and return timing of each arm, full arm ABCD, facet→mirror ABCD for later camera
+mapping, and pulse-meeting positions anywhere inside or outside the diode. Added
+these to the optics tab only; no values are applied to simulation/solver/C code.
+
+Clarified relative timing: user chose **use another spacing; keep adjustable**.
+No replacement numerical spacing was specified. Added the explicit **Pulse spacing
+/ cavity round-trip time** input, 0<f<1; 0.5 is only the initial editable example.
+Geometry does not fix pulse phase. Two possible meeting locations are supported
+and shown when f differs from0.5; equally spaced pulses give the single optical
+midpoint. Do not describe a half-RT separation as a user-confirmed physical fact.
+
+Model/UI changes:
+- Source control adds independent diode group index ng, default3.5 (estimate).
+  It affects timing only, not free-space Gaussian q or arm matrices.
+- `trace().oneWayMatrix` is captured before mirror reflection/return;
+  `.matrix` stays full facet→mirror→facet. Active lenses are included in both.
+  Four visible matrix-table rows show left/right slow/fast matrices, each as an
+  A B / C D block: A,D dimensionless, B mm, C mm⁻¹. Copyable values remain under
+  beam-size details. No application to main simulation or unit conversion there.
+- `timing()` returns each arm's one-way and facet-return time, chip transit,
+  full cavity period, 1/T frequency, assumed pulse separation and meeting positions.
+  Speeds: air c=.299792458 mm/ps, chip c/ng. Ideal zero-thickness lenses add no
+  delay; moving a lens or varying f at fixed mirrors changes ABCD but not axial
+  travel time. Glass/coating/grating/gain group delays remain unmodeled.
+- Define S=aL+ngL+aR; T=2S/c. Ring folding gives collision optical positions fS
+  and (1−f)S from the left mirror. Convert piecewise through air/chip/air to
+  physical z; no clamping to the diode. Report region/facet and offsets from
+  diode center and left facet. Mark positions with pink dotted lines in both
+  beam views. These are hypothetical pulse-center trajectories, not dynamics.
+- For f=.5 and an interior collision, z_center=(aR−aL)/(2ng). Tests cover symmetric
+  center, 10mm arm asymmetry within chip, 50mm asymmetry outside either side,
+  exact facet cases and .25/.75 spacing yielding two collision points.
+- Optics-file validation upgrades old version1 configurations with timing defaults
+  and preserves lens/mirror tuning; imports and local storage use normalized data.
+  Matrix formatting now preserves small nonzero values using significant/scientific
+  digits instead of rounding them to zero at six decimal places.
+
+Verification: standalone Node model checks pass (q/ABCD equivalence at mirror and
+return facet, determinant, bare air distances, group delay, arm/cylinder isolation,
+collision formulas/regions and parameter validation). Existing numeric-progress
+checks pass. Both existing full browser workflow and extended optics browser test
+passed with isolated server/Chrome: result tables, matrix rows, changing delays,
+inside/outside/two collisions, ng isolation, lens changes with invariant delays,
+server-state independence, persistence, narrow/large-text layouts and API-offline
+operation. No JS exceptions. Reviewed /tmp/diodesim-optics-browser.png. README.md
+and MODEL.md updated. No Python/C/backend changes or rebuild; refresh browser to
+load. User server and saved simulations were not restarted or modified.
+
+Next: user sets their pulse-spacing assumption and calibrated group index; inspect
+ABCD/delays with measured geometry before discussing application to the simulation.
+Actual pulse formation, coherent collisions and group-delay calibration remain
+separate scientific work.

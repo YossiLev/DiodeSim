@@ -345,3 +345,46 @@ these numerical/software properties; they do not validate the experimental physi
 `websocket-client` and a Chrome debugging endpoint at port 9222. It exercises the
 actual browser controls, portable checkpoint import, M², navigation, comparison,
 and a sweep. It is not required to start the app.
+
+
+### Independent optical geometry test bed
+
+Open **06 · Optics test bed** to investigate slow (horizontal) and fast (vertical)
+Gaussian beam propagation independently of the running simulation. Each arm has
+editable mirror distance and two lens slots (spherical, cylindrical with selectable
+powered axis, or bypassed), with positions measured outward from its own facet.
+The source controls include wavelength, chip length, physical opening dimensions,
+and per-arm/per-axis divergence or waist radius. Full-angle and half-angle
+interpretations are selectable; beam outlines mark ±w at 1/e² intensity.
+
+Solid filled envelopes show outgoing light; dashed orange envelopes show the
+flat-mirror return. Whole-cavity and facet-region views support equal-mm geometry
+or explicitly enlarged transverse scales. Beam-size readings and round-trip ABCD
+matrices are available below the drawings. The test bed stores its own settings
+in the browser and exports/imports separate optics JSON files. It never applies
+these optics to the numerical solver or its checkpoints.
+
+This is an ideal paraxial thin-lens investigation, with facet waists and M²=1.
+Physical opening dimensions and Gaussian mode diameter are distinct. The large
+fast-axis divergence can exceed the regime for accurate paraxial predictions;
+model limits and opening/mode-size mismatches are displayed in the tab.
+
+Verify the standalone model with `node tests/optics_model.js`. With a temporary
+server and Chrome debugging endpoint, `python3 tests/browser_optics.py` checks
+controls, independence from simulation state, storage, geometry, large text and
+narrow-screen layouts. See MODEL.md for conventions.
+
+
+The optics results also include separate left/right facet-to-mirror-to-facet
+travel times and both one-way and round-trip ABCD matrices for each transverse
+axis. These matrices include the configured lenses, with B in mm and C in mm⁻¹.
+Timing uses ideal on-axis air travel; lens glass/coating delays are not included.
+An independent diode group index sets the chip transit time and cavity period.
+
+**Pulse spacing / cavity round-trip time** is adjustable (strictly between 0 and
+1). Geometry alone cannot determine this spacing. The initial 0.5 example gives
+one meeting point at the group-delay midpoint between mirrors; other spacings can
+give two meeting locations. The test bed reports positions inside the chip or
+outside either facet and marks them in both drawings. These are kinematic
+predictions for two circulating pulses, not measurements from the simulation.
+All new results remain confined to the test bed.

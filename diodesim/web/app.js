@@ -4,7 +4,7 @@ const $ = id => document.getElementById(id);
 const colors = ["#087e83", "#c16e36", "#547cb7"];
 let defaults, draft, state, saved = [], comparison = null, polling = false, busy = false;
 let fixedMapPeak = null, studyState = null, diodeMoment = "0";
-const titles = {overview:"Cavity overview",diode:"Inside the diode",diagnostics:"Output diagnostics",setup:"Experiment setup",studies:"Sweeps & comparison"};
+const titles = {overview:"Cavity overview",diode:"Inside the diode",diagnostics:"Output diagnostics",setup:"Experiment setup",studies:"Sweeps & comparison",optics:"Optics test bed"};
 
 // This browser preference is independent of simulation configuration/checkpoints.
 const textPreferenceKey = "diodesim.largeText";
@@ -90,6 +90,8 @@ function view() {
   const current=titles[name]?name:"overview";
   document.querySelectorAll(".view").forEach(n=>n.hidden=n.id!==current);
   document.querySelectorAll(".nav a").forEach(n=>{n.classList.toggle("active",n.hash===`#${current}`);if(n.hash===`#${current}`)n.setAttribute("aria-current","page");else n.removeAttribute("aria-current");});
+  document.body.classList.toggle("optics-view",current==="optics");
+  $("workspace-subtitle").textContent=current==="optics"?"Independent Gaussian beam geometry · editable optics · no simulation changes":"Actual numerical state · provisional physics · no prescribed pulse count";
   $("view-title").textContent=titles[current];requestAnimationFrame(drawAll);
 }
 function canvasContext(canvas) {
@@ -246,6 +248,7 @@ function describeDiodeFrame(frame) {
     : "Strong moments are collected at every solver step and published after a completed round trip. Ranking uses the sum of forward and backward intensity over the diode; it does not specifically rank collisions.";
 }
 function drawAll(){
+  if(!$("optics").hidden){globalThis.DiodeOpticsUI?.redraw();return;}
   if(!state?.snapshot)return;const s=state.snapshot;
   chart("train-chart",[s.train],"Time within cavity window (ns)","Output power (a.u.)");chart("history-chart",[s.history],"Completed round trips","Energy (a.u.)");chart("pulse-chart",[s.pulse],"Local time from strongest peak (ps)");
   const frame=selectedDiodeFrame(), maps=frame.maps;
@@ -386,4 +389,5 @@ bind("export-comparison",async()=>{if(!comparison)throw new Error("Select and co
 
 window.addEventListener("hashchange",view);window.addEventListener("resize",()=>requestAnimationFrame(drawAll));
 async function poll(){if(polling)return;polling=true;try{await refreshState();await refreshStudy();}catch(e){$("connection").textContent="Disconnected";$("connection").className="badge amber";}finally{polling=false;}}
+view();
 (async()=>{try{const d=await api("/api/defaults");defaults=d.config;draft={...defaults};buildForm();showEstimate(d.derived);await refreshState();if(state.snapshot){draft={...state.snapshot.config};buildForm();}await refreshRuns();view();await refreshStudy();setInterval(poll,1000);}catch(e){message(e.message,true);}})();
