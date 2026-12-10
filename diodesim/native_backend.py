@@ -17,10 +17,10 @@ class Arm(ct.Structure):
 
 class State(ct.Structure):
     _fields_ = [(name, ct.c_int) for name in ("nx", "nz", "nt", "threads", "substeps", "capture_bins",
-                                            "near_stride", "near_slots", "geometry")] + [
+                                            "near_stride", "near_slots", "geometry", "record_count")] + [
         ("step", ct.c_int64)] + [(name, ct.c_double) for name in
         ("dt", "dz", "noise", "extract", "dx")] + [
-        ("a", ct.c_void_p * 37), ("arms", Arm * 2), ("rng", ct.c_void_p * 2), ("call", CALLBACK)]
+        ("a", ct.c_void_p * 41), ("arms", Arm * 2), ("rng", ct.c_void_p * 2), ("call", CALLBACK)]
 
 
 def load_library():
@@ -41,7 +41,7 @@ def load_library():
         abi = None
     if abi is not None:
         abi.restype = ct.c_int
-    if abi is None or abi() != 7:
+    if abi is None or abi() != 8:
         if mode == "c":
             raise RuntimeError("C engine interface differs; rebuild with this Python interpreter")
         return None
@@ -86,12 +86,15 @@ def advance(solver, steps, progress=None):
         solver.capture_maps, np.zeros(c.nz), solver.near_trace,
         solver.mirror_operators["left"].operator if solver.mirror_operators else np.zeros((c.nx,c.nx),complex),
         solver.mirror_operators["right"].operator if solver.mirror_operators else np.zeros((c.nx,c.nx),complex)]
+    sink = getattr(solver, "_animation_sink", None)
+    arrays += ([sink.starts, sink.lengths, sink.offsets, sink.frames] if sink is not None else
+               [np.zeros(1, dtype=np.int64)]*3 + [np.zeros(1, dtype=np.float32)])
     if any(not a.flags.c_contiguous for a in arrays):
         raise ValueError("Native arrays must be contiguous")
     threads = int(os.environ.get("DIODESIM_THREADS", str(min(6, os.cpu_count() or 1))))
     if not 1 <= threads <= 32:
         raise ValueError("DIODESIM_THREADS must be from 1 to 32")
-    state = State(geometry=int(bool(solver.mirror_operators)), capture_bins=len(solver.capture_scores), substeps=c.temporal_substeps, threads=threads, nx=c.nx, nz=c.nz, nt=c.roundtrip_steps, step=solver.step_number,
+    state = State(record_count=len(sink.starts) if sink is not None else 0, geometry=int(bool(solver.mirror_operators)), capture_bins=len(solver.capture_scores), substeps=c.temporal_substeps, threads=threads, nx=c.nx, nz=c.nz, nt=c.roundtrip_steps, step=solver.step_number,
                   near_stride=solver.near_stride, near_slots=len(solver.near_trace),
                   dt=c.dt_ps, dz=c.length_mm/c.nz, noise=c.noise_amplitude,
                   extract=c.output_fraction, dx=c.window_width_um/c.nx)

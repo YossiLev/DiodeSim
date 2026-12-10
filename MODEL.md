@@ -165,7 +165,7 @@ Relevant model hierarchy references from the physics discussion:
 
 ## Native CPU execution
 
-The optional `c-fftw-cpu-7` engine executes the same discrete model and time grid
+The optional `c-fftw-cpu-8` engine executes the same discrete model and time grid
 in C, using up to six OpenMP threads by default for large grids (bounded by the
 reported CPU count). FFTW3 handles transverse transforms; NumPy still refills the
 delayed arm's overlap-save caches.
@@ -206,8 +206,8 @@ updates remain enabled. This is an intentional timing experiment, not a complete
 physical free-space propagation model. Bypassing the filter also removes the
 prototype's lumped optical bandwidth constraint and can change pulse formation.
 
-Both numerical backends implement this mode. The C interface is ABI 7, backend
-`c-fftw-cpu-7`; rebuild the library after updating. The configuration is saved in
+Both numerical backends implement this mode. The C interface is ABI 8, backend
+`c-fftw-cpu-8`; rebuild the library after updating. The configuration is saved in
 checkpoints; old configurations without the field default to full arms. There is
 no conversion of an existing populated full-arm history into a delay-only run:
 choose the mode before Start new run. Mirror profiles use unchanged outgoing
@@ -349,7 +349,7 @@ without altering the solver equation version. New files have 27 archive entries,
 including the facet history and completed exterior maps. Previous formats remain
 readable. Old checkpoints start collecting upon continuation;
 a restore partway through an RT waits for the next wholly observed RT before
-publishing moments. Native ABI is 7. Rebuild and restart before using this version.
+publishing moments. Native ABI is 8. Rebuild and restart before using this version.
 
 
 ### Independent Gaussian optical geometry bench (2026-12-06)
@@ -506,3 +506,80 @@ Verification covers JS/Python matrix agreement, complex Gaussian amplitude/phase
 and width, linearity, imaging parity, Fourier-plane maps, measured impulse transit
 time, C/Python trajectories, checkpoint continuation, and browser staging/new-run
 behavior. Finite-grid convergence and experimental calibration remain essential.
+
+
+### Requested diode movies (2026-12-10)
+
+`animation.py` implements temporary recordings, separate from checkpoints and
+solver state. `/api/record` arms the next *complete* RT; a request mid-RT finishes
+that RT first. At the selected RT's starting boundary, the worker writes one
+uncompressed checkpoint. It runs normally to the ending boundary, freezes the
+live solver there, and uses the existing separated `capture_events` to identify
+up to three centers. User confirmed the same 10 cm separation, temporary storage,
+and clipping at RT boundaries. Secondary-center ranking remains approximate as
+described in the existing captures section; the strongest center is exact.
+
+For center step p and h=floor(50 ps/dt), record the inclusive interval
+`[max(start,p-h), min(end,p+h)]`, with the exact boundary state included if needed.
+There is no temporal or spatial decimation. `Recording.build` restores the seed
+into an independent solver, attaches a `FrameSink`, and advances only as far as
+the latest selected window. It stores `|E+|²`, `|E-|²`, and normalized carrier
+population at each selected step. The extra replay is only for explicit requests;
+it does not advance or consume random numbers from the live solver. This relies
+on deterministic same-environment checkpoint continuation, already tested for
+both native and reference backends.
+
+ABI **8** adds record_count and four pointers: inclusive range starts, lengths,
+frame offsets (int64), and a float32 disk-mapped output `[frames,3,nz,nx]`. A single
+zero-count branch is the only added native per-step work in ordinary runs. During
+replay C writes directly after committing each time step; Python's reference
+engine samples at the same point. The starting seed frame is recorded separately.
+All calculations/fields stay complex128/float64; float32 is used only for movie
+presentation. A constant per-clip optical maximum avoids artificial flicker.
+
+The worker's `recording` status means the live simulation is frozen while replay
+is building. Further mutation commands are rejected during that stage; safe
+progress/HTTP service remains responsive at existing callbacks. Ready metadata
+contains axes, windows, frame counts and sample interval, but no movie arrays.
+`GET /api/recording/frame?id=...&clip=...&frame=...` serves one binary float32 frame.
+It validates recording identity and indices; replaced IDs cannot access new data.
+Playback/scrubbing does not change any simulation state. Only diode charts redraw
+per movie frame; the browser cache is limited to at most 8 frames / about 16 MB
+(except a single larger frame). Slider step=1, with monotonically guarded requests
+and cancellation to prevent stale scrub responses. Playback advances one stored
+frame per tick and waits for each load; it never skips simulation time samples.
+
+The server owns a temporary-directory root so shutdown cleans up even if a busy
+worker must be terminated. A new request or state replacement removes the old
+movie; ordinary Continue retains it. Saved checkpoints/configurations do not
+contain movie data. Storage upper bound is `3*(2*ceil(50/dt)+1)*(3*nz+4*near_cells)*nx*4` bytes,
+with an 8 GB cap plus a free-space check including checkpoint overhead. RAM must
+also accommodate the temporary replay solver. Carrier maps remain
+synchronized rather than showing the end-of-RT carrier state during playback.
+
+
+#### Surroundings in requested movies (scope correction, 2026-12-10)
+
+User clarified that animation should cover the same complete view as individual
+snapshots: the diode plus one chip length of air on either side. After replay,
+`Recording.build` calls the existing `nearfield.reconstruct(replay, step)` for
+every movie sample. The facet-trace ring covers the selected RT; incoming samples
+beyond replay end are obtained from already-determined arm previews, using the
+same retarded-time, diffraction and lens limits as static snapshots. No new field
+solver is introduced, and no live simulation steps are added.
+
+Exterior intensity frames are float32 disk maps `[frames,2,2*near_cells,nx]`,
+with at most 128 longitudinal samples per side as in full static snapshots.
+API binary layout is now the original `[3,nz,nx]` diode maps followed by
+`[2,2*near_cells,nx]` exterior forward/backward maps. Metadata exposes `near_shape`
+and `near_field` (z positions, samples per side and facet trace dt). Unavailable
+rows remain NaN in binary and become null in the client, producing the same gray
+regions as snapshots. Per-clip color limits include both diode and air intensities.
+The ordinary lateral slice operates in either surrounding air region while playing.
+Movie sample spacing remains the finest solver dt; exterior field accuracy still
+reflects the existing facet trace stride, interpolation and finite lateral window.
+
+Budgets/UI estimates and ready byte counts include both files, and cleanup closes
+both maps. Near-field reconstruction is only done for explicitly requested clips;
+ordinary runs/polling do not acquire additional movie work or arrays. This change
+requires a server restart and browser refresh, but no C/ABI change (still ABI 8).

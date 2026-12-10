@@ -148,7 +148,7 @@ class TravelingWaveSolver:
         self.environment = {"numpy": np.__version__, "python": platform.python_version(),
                             "backend": "numpy-cpu", "precision": "complex128/float64"}
         if self._native is not None:
-            self.environment["backend"] = "c-fftw-cpu-7"
+            self.environment["backend"] = "c-fftw-cpu-8"
             self.environment["fftw"] = self._native.diodesim_fftw_version().decode()
         self.replay_warning = None
         c = config
@@ -399,6 +399,9 @@ class TravelingWaveSolver:
                 (ii*xx**2).sum(axis=1), ek.sum(axis=1), (np.abs(k_ef)**2).sum(axis=1),
                 (ek*xx).sum(axis=1)))
             self.step_number += 1
+            sink = getattr(self, "_animation_sink", None)
+            if sink is not None:
+                sink.sample(self)
             if self.step_number % len(self.output) == 0:
                 captures.finish(self)
                 self._record_rf_window()

@@ -1,4 +1,5 @@
 """Process boundary: numerical arrays stay in workers, HTTP only sees snapshots."""
+import copy
 import json
 import math
 import multiprocessing as mp
@@ -9,6 +10,7 @@ import threading
 import time
 import uuid
 
+from .animation import Recording
 from .config import Configuration
 from .solver import TravelingWaveSolver
 
@@ -27,35 +29,63 @@ def _write_checkpoint(solver, directory, label):
     return info
 
 
-def run_worker(commands, events, config, directory):
+def run_worker(commands, events, config, directory, recording_directory=None):
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     solver = TravelingWaveSolver(Configuration.from_dict(config))
     status, target = "paused", 0
     m2, compression = False, 0.0
     last_publish = 0.0
+    recording = None
+    record_pending = False
 
     def publish(*, graphics=False):
         nonlocal last_publish
         n = solver.config.roundtrip_steps
-        event = {"kind": "state" if graphics or status != "running" else "progress",
+        event = {"kind": "state" if graphics or status not in ("running", "recording") else "progress",
                  "status": status, "target_roundtrip": target/n,
                  "progress": {"step": solver.step_number,
                               "roundtrip": solver.step_number//n,
                               "fractional_roundtrip": solver.step_number/n,
                               "time_ns": solver.step_number*solver.config.dt_ps/1000}}
-        if graphics or status != "running":
-            event["snapshot"] = solver.snapshot(m2, compression, diagnostics=status != "running")
+        if recording is not None or event["kind"] == "state":
+            event.update(recording_status=recording.meta["status"] if recording else "idle",
+                         recording_id=recording.id if recording else None,
+                         recording_roundtrip=recording.meta.get("roundtrip") if recording else None)
+        if graphics or status not in ("running", "recording"):
+            event["recording"] = copy.deepcopy(recording.meta) if recording else None
+            event["snapshot"] = solver.snapshot(m2, compression, diagnostics=status not in ("running", "recording"))
         # Progress events carry scalars only: no snapshot construction, queue
         # serialization of plots, or array copies inside a running round trip.
         events.put(event)
         last_publish = time.monotonic()
 
     def handle(message):
-        nonlocal solver, status, target, m2, compression
+        nonlocal solver, status, target, m2, compression, recording, record_pending
         ident, action, payload = message
         try:
             result = {}
+            if status == "recording" and action not in ("inspect", "recording_frame", "shutdown"):
+                raise ValueError("Wait for the requested recording to finish; the live simulation is already paused")
             if action == "shutdown":
+                return
+            elif action == "record":
+                if record_pending:
+                    raise ValueError("A recording is already armed")
+                replacement = Recording(solver, recording_directory)
+                if recording:
+                    recording.close()
+                recording = replacement
+                record_pending = True
+                n = solver.config.roundtrip_steps
+                start = math.ceil(solver.step_number/n)*n
+                target = start+n
+                recording.meta.update(status="armed", roundtrip=target//n)
+                status = "running"
+            elif action == "recording_frame":
+                if not recording:
+                    raise ValueError("No recording is available")
+                result = recording.frame(payload.get("id"), payload.get("clip"), payload.get("frame"))
+                events.put({"kind":"reply", "id":ident, "ok":True, "result":result})
                 return
             elif action == "advance":
                 if status == "running":
@@ -66,6 +96,9 @@ def run_worker(commands, events, config, directory):
                 target = solver.step_number + amount*solver.config.roundtrip_steps
                 status = "running"
             elif action == "pause":
+                if record_pending:
+                    recording.close()
+                    recording, record_pending = None, False
                 if status == "running":
                     n = solver.config.roundtrip_steps
                     target = math.ceil(solver.step_number/n)*n
@@ -79,6 +112,9 @@ def run_worker(commands, events, config, directory):
                 else:
                     replacement = TravelingWaveSolver.load(payload["path"])
                 solver = replacement
+                if recording:
+                    recording.close()
+                recording, record_pending = None, False
                 target, status = solver.step_number, "paused"
                 if action == "import":
                     result = _write_checkpoint(solver, directory, "Imported checkpoint")
@@ -117,35 +153,70 @@ def run_worker(commands, events, config, directory):
         if time.monotonic()-last_publish > 2.0:
             publish()
 
-    publish()
-    while True:
+    def service_build():
+        # Replay has its own arrays/RNGs. Keep HTTP commands and progress responsive.
         try:
-            message = commands.get(timeout=0 if status == "running" else .2)
+            message = commands.get_nowait()
         except queue.Empty:
             message = None
+        if message and message[1] == "shutdown":
+            raise SystemExit
         if message:
-            if message[1] == "shutdown":
-                return
             handle(message)
-        if status == "running":
+        if time.monotonic()-last_publish > 2.0:
+            publish()
+
+    publish()
+    try:
+        while True:
             try:
-                # Never overshoot a round-trip boundary or requested stop.
-                boundary = solver.config.roundtrip_steps - solver.step_number % solver.config.roundtrip_steps
-                if solver._native is not None and boundary == solver.config.roundtrip_steps:
-                    solver.advance_roundtrips(n_roundtrips=1, progress=progress)
-                else:
-                    solver.advance(min(64, target-solver.step_number, boundary))
-                if solver.step_number >= target:
-                    status = "paused"
-                now = time.monotonic()
-                at_boundary = solver.step_number % solver.config.roundtrip_steps == 0
-                if at_boundary or status == "paused":
-                    publish(graphics=True)
-                elif now-last_publish > 2.0:
-                    publish()
-            except Exception as exc:
-                status = "error"
-                events.put({"kind": "failure", "error": str(exc)})
+                message = commands.get(timeout=0 if status == "running" else .2)
+            except queue.Empty:
+                message = None
+            if message:
+                if message[1] == "shutdown":
+                    return
+                handle(message)
+            if status == "running":
+                try:
+                    n = solver.config.roundtrip_steps
+                    # Seed once at the START of the next complete round trip.
+                    if record_pending and recording.start is None and solver.step_number % n == 0:
+                        recording.seed(solver)
+                        target = recording.end
+                    boundary = n-solver.step_number % n
+                    if solver._native is not None and boundary == n:
+                        solver.advance_roundtrips(n_roundtrips=1, progress=progress)
+                    else:
+                        solver.advance(min(64, target-solver.step_number, boundary))
+                    if record_pending and recording.start is not None and solver.step_number >= recording.end:
+                        # Live state stays here. Only an isolated replay computes the movie.
+                        status = "recording"
+                        recording.meta["status"] = "building"
+                        publish(graphics=True)
+                        recording.build(solver.capture_events, progress=service_build)
+                        record_pending = False
+                        status = "paused"
+                    elif solver.step_number >= target:
+                        status = "paused"
+                    at_boundary = solver.step_number % n == 0
+                    if at_boundary or status == "paused":
+                        publish(graphics=True)
+                    elif time.monotonic()-last_publish > 2.0:
+                        publish()
+                except Exception as exc:
+                    if record_pending:
+                        recording.meta.update(status="error", message=str(exc))
+                        recording.seed_path.unlink(missing_ok=True)
+                        record_pending = False
+                        status = "paused"
+                        publish(graphics=True)
+                    else:
+                        status = "error"
+                        events.put({"kind": "failure", "error": str(exc)})
+    finally:
+        if recording:
+            recording.close()
 
 
 def sweep_worker(commands, events, plan, directory):
@@ -250,7 +321,7 @@ class WorkerSession:
     def state(self, since_snapshot=None):
         with self.lock:
             if since_snapshot is not None and since_snapshot == self.latest.get("snapshot_revision"):
-                return {k: v for k, v in self.latest.items() if k != "snapshot"}
+                return {k: v for k, v in self.latest.items() if k not in ("snapshot", "recording")}
             return self.latest
 
     def send(self, action, payload=None, wait=True):

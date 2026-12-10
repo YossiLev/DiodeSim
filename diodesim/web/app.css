@@ -65,3 +65,5 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{ou
 .optics-matrix span{white-space:nowrap}
 .optics-matrix-table td{vertical-align:middle}
 .optics-meetings{border-left:3px solid #ae3571;background:#fbf4f8;padding:10px 12px;margin:12px 0;font-size:calc(13px * var(--text-scale))}
+
+.movie-controls{margin-bottom:18px}.movie-slider{width:100%;display:block;margin:12px 0}.movie-controls output{display:block;font-variant-numeric:tabular-nums}.movie-controls .runbar{flex-wrap:wrap}

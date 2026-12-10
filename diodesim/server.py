@@ -59,7 +59,8 @@ class Application:
     def __init__(self, directory):
         self.directory = Path(directory).resolve()
         self.directory.mkdir(parents=True, exist_ok=True)
-        self.run = WorkerSession(run_worker, (Configuration().to_dict()), str(self.directory))
+        self.recording_directory = tempfile.TemporaryDirectory(prefix="diodesim-recordings-")
+        self.run = WorkerSession(run_worker, (Configuration().to_dict()), str(self.directory), self.recording_directory.name)
         self.study = None
         self.study_lock = threading.Lock()
         self.run.send("inspect")
@@ -85,6 +86,7 @@ class Application:
 
     def close(self):
         self.run.close()
+        self.recording_directory.cleanup()
         if self.study:
             self.study.close()
 
@@ -136,6 +138,11 @@ class Handler(BaseHTTPRequestHandler):
                 if since is not None and len(since) > 100:
                     raise ValueError("Invalid snapshot revision")
                 return self.json(self.app.run.state(since_snapshot=since))
+            if path == "/api/recording/frame":
+                query = parse_qs(urlsplit(self.path).query)
+                body = self.app.run.send("recording_frame", {"id":query.get("id", [None])[0],
+                    "clip":int(query.get("clip", ["-1"])[0]), "frame":int(query.get("frame", ["-1"])[0])})
+                return self.send_bytes(body, "application/octet-stream")
             if path == "/api/defaults":
                 return self.json({"config": Configuration().to_dict(), "derived": Configuration().derived()})
             if path == "/api/runs":
@@ -184,7 +191,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/reset":
                 c = Configuration.from_dict(payload.get("config", {}))
                 return self.json(self.app.run.send("reset", {"config": c.to_dict()}))
-            if path in ("/api/advance", "/api/pause", "/api/checkpoint", "/api/analyze"):
+            if path in ("/api/advance", "/api/pause", "/api/checkpoint", "/api/analyze", "/api/record"):
                 if "label" in payload and not isinstance(payload["label"], str):
                     raise ValueError("Checkpoint label must be text")
                 return self.json(self.app.run.send(path.rsplit("/", 1)[-1], payload))

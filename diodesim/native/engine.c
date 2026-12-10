@@ -36,7 +36,7 @@
 /* Linked from NumPy's sampler library; uses the existing checkpointable RNGs. */
 extern void random_standard_normal_fill(bitgen_t *, ptrdiff_t, double *);
 /* Python checks these before passing raw pointers across the ctypes boundary. */
-int diodesim_abi_version(void) {return 7;}
+int diodesim_abi_version(void) {return 8;}
 const char *diodesim_numpy_version(void) {return DIODESIM_NUMPY_VERSION;}
 extern const char fftw_version[];
 const char *diodesim_fftw_version(void) {return fftw_version;}
@@ -77,9 +77,9 @@ typedef int (*callback)(int event);
  * arms[0]/rng[0] are left-arm / plus-noise; arms[1]/rng[1] are right / minus.
  */
 typedef struct {
-    int nx,nz,nt,threads,substeps,capture_bins,near_stride,near_slots,geometry; int64_t step;
+    int nx,nz,nt,threads,substeps,capture_bins,near_stride,near_slots,geometry,record_count; int64_t step;
     double dt,dz,noise,extract,dx;
-    void *a[37]; Arm arms[2]; bitgen_t *rng[2]; callback call;
+    void *a[41]; Arm arms[2]; bitgen_t *rng[2]; callback call;
 } State;
 /* Persistent arrays passed through State.a (all contiguous, double precision).
  * Diode arrays are [nz][nx], flattened as i = z*nx + x; x varies fastest.
@@ -113,6 +113,8 @@ typedef struct {
  * 34              recent facet trace ring for near-diode reconstruction.
  * 35 / 36         complex one-way left/right mirror operators [nx][nx].
  *                 Returning full ABCD maps are applied in arm-cache refills.
+ * 37 / 38 / 39    optional movie range starts/lengths/frame offsets [record_count].
+ * 40              float32 movie frames [sum(lengths)][3][nz][nx], disk mapped.
  */
 /* Squared envelope magnitude, not calibrated optical watts. */
 static double power(double complex z) {return creal(z)*creal(z)+cimag(z)*cimag(z);}
@@ -407,6 +409,16 @@ int diodesim_advance(State *s,int64_t steps) {
          * otherwise advances exactly the requested step count.
          */
         s->step++;
+        /* Requested replay only: save every dt in up to three short windows.
+         * Ordinary runs have record_count=0 and allocate no movie storage. */
+        for(int clip=0;clip<s->record_count;clip++) {
+            int64_t start=((int64_t *)s->a[37])[clip], length=((int64_t *)s->a[38])[clip];
+            if(s->step>=start && s->step<start+length) {
+                int64_t frame=((int64_t *)s->a[39])[clip]+s->step-start;
+                float *dest=(float *)s->a[40]+frame*3*n;
+                for(int i=0;i<n;i++) {dest[i]=(float)power(p[i]);dest[n+i]=(float)power(m[i]);dest[2*n+i]=(float)pop[i];}
+            }
+        }
         if(s->step%s->nt==0) {
             for(int i=0;i<8*nx;i++) {profiles[i]=sums[i]/s->nt;sums[i]=0;}
             memcpy(mom,ms,42*sizeof(double));memset(ms,0,42*sizeof(double));

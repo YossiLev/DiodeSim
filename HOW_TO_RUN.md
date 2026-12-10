@@ -132,3 +132,27 @@ an independent enable switch. Keep **Full spatial optics** selected to use the m
 **delay-only** remains the bypass speed test. Fast-axis optics stay in the test bed.
 Save a configuration or checkpoint to preserve the geometry across computers;
 the test bed's separate working copy is stored only in that browser unless exported.
+
+
+## Record pulse motion inside the diode
+
+1. Open **Inside the diode** and press **Record on next roundtrip**, above Forward
+   intensity. It also works while a run is in progress.
+2. Wait for the selected complete round trip to finish and the requested clips to
+   be extracted. The live simulation pauses automatically.
+3. Choose one of the three moments, then **Play beam intensity** or scrub the time
+   slider. **Previous/Next frame** moves by exactly one solver Δt. Both beams and
+   carrier population advance together in the existing diode charts.
+4. Choose **Return to snapshots** for normal views, or **Continue** to resume the
+   preserved numerical state.
+
+Clips span ±50 ps, truncated at round-trip boundaries. Only requested recordings
+are produced. Temporary disk use is shown before requesting (8 GB maximum); fine
+Nx/Nz/dt can need gigabytes and an extra solver replay. Movies are not checkpoints
+and disappear on replacement, new-run/load/import or server shutdown. The optical maps also animate one chip length of air on each side, matching the
+snapshot view. Exterior slice positions work during playback; gray marks unavailable
+fields and existing lens/reconstruction limits still apply.
+
+The updated native engine uses ABI 8. Rebuild with
+`.venv/bin/python -m diodesim.build_native`, restart the server, and hard-refresh
+(Ctrl+Shift+R) to load the controls.

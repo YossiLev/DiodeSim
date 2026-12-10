@@ -1,0 +1,118 @@
+"""On-demand recording and movie controls in a real browser."""
+import argparse
+import base64
+import json
+from pathlib import Path
+import time
+import urllib.request
+
+import websocket
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--cdp-port", type=int, default=9222)
+    args = parser.parse_args()
+    address = f"http://127.0.0.1:{args.port}"
+    debugger = f"http://127.0.0.1:{args.cdp_port}"
+    request = urllib.request.Request(debugger+"/json/new?"+address+"/#diode", method="PUT")
+    page = json.load(urllib.request.urlopen(request))
+    ws = websocket.create_connection(page["webSocketDebuggerUrl"], origin=f"http://localhost:{args.cdp_port}", timeout=20)
+    serial, errors = 0, []
+
+    def call(method, params=None):
+        nonlocal serial
+        serial += 1
+        ident = serial
+        ws.send(json.dumps({"id": ident, "method": method, "params": params or {}}))
+        while True:
+            response = json.loads(ws.recv())
+            if response.get("method") == "Runtime.exceptionThrown":
+                errors.append(response["params"]["exceptionDetails"])
+            if response.get("id") == ident:
+                if "error" in response:
+                    raise AssertionError(response["error"])
+                return response.get("result", {})
+
+    def evaluate(expression):
+        result = call("Runtime.evaluate", {"expression": expression, "awaitPromise": True, "returnByValue": True})
+        if "exceptionDetails" in result:
+            raise AssertionError(result["exceptionDetails"])
+        return result.get("result", {}).get("value")
+
+    def wait(expression):
+        end = time.monotonic()+20
+        while time.monotonic() < end:
+            if evaluate(expression):
+                return
+            time.sleep(.1)
+        raise AssertionError("Timed out: "+expression)
+
+    def edit(ident, value, event="input"):
+        evaluate(f'(()=>{{const e=document.getElementById({json.dumps(ident)});e.value={json.dumps(str(value))};e.dispatchEvent(new Event({json.dumps(event)},{{bubbles:true}}));}})()')
+
+    def result(path):
+        return evaluate("DiodeOpticsUI.getResult()."+path)
+
+    call("Runtime.enable")
+    call("Page.enable")
+    call("Page.navigate", {"url":address+"/#diode"})
+    call("Emulation.setDeviceMetricsOverride", {"width":1700,"height":1200,"deviceScaleFactor":1,"mobile":False})
+    wait('typeof DiodeMovie!=="undefined" && !!state?.snapshot && !busy')
+    evaluate('(async()=>{await api("/api/reset",{config:{...defaults,nx:16,nz:20,temporal_substeps:2,arm_mode:"delay_only"}});await refreshState();})()')
+    assert evaluate('document.getElementById("movie-player").hidden')
+    evaluate('document.getElementById("record-next").click()')
+    wait('state?.recording_status==="ready" && state.status==="paused" && !busy')
+    assert evaluate('state.snapshot.roundtrip') == 1
+    assert not evaluate('document.getElementById("movie-player").hidden')
+    assert evaluate('document.querySelectorAll("#movie-clip option").length') >= 2
+    peak=evaluate('state.recording.clips[0].peak_frame')
+    edit("movie-time",peak)
+    wait('!!DiodeMovie.frame && document.getElementById("movie-time-label").textContent.includes("+0 ps")')
+    assert evaluate('selectedDiodeFrame().animation')
+    assert evaluate('selectedDiodeFrame().maps.plus.length') == 20
+    assert evaluate('selectedDiodeFrame().maps.minus[0].length') == 16
+    assert evaluate('selectedDiodeFrame().near.z_mm[0]<0 && selectedDiodeFrame().near.z_mm.at(-1)>5')
+    assert evaluate('selectedDiodeFrame().near.plus.length') == 40
+    for z in (-2.5,7.5):
+        evaluate(f'document.getElementById("slice-z").value="{z}";document.getElementById("slice-z").dispatchEvent(new Event("input"))')
+        assert evaluate(f'opticalSlice(selectedDiodeFrame(),{z}).every(row=>row.length===16)')
+    assert evaluate('document.getElementById("map-status").textContent.includes("Recorded RT 1")')
+    assert evaluate('DiodeMovie.frame.maps.plus.every((row,z)=>row.every((v,x)=>Math.abs(v-state.snapshot.diode_captures.events[0].maps.plus[z][x])<=Math.abs(v)*1e-6+1e-20))')
+    last=evaluate('Number(document.getElementById("movie-time").max)')
+    edit("movie-time",last)
+    edit("movie-time",0)
+    wait('document.getElementById("movie-time-label").textContent.includes("frame 1/")')
+    evaluate('document.getElementById("movie-next").click()')
+    wait('document.getElementById("movie-time-label").textContent.includes("frame 2/")')
+    evaluate('document.getElementById("movie-back").click()')
+    wait('document.getElementById("movie-time-label").textContent.includes("frame 1/")')
+    evaluate('document.getElementById("movie-play").click()')
+    wait('Number(document.getElementById("movie-time").value)>=3')
+    evaluate('document.getElementById("movie-play").click()')
+    assert evaluate('document.getElementById("movie-play").textContent') == "Play beam intensity"
+    assert evaluate('state.snapshot.roundtrip') == 1
+    edit("movie-clip",1,"change")
+    wait('document.getElementById("map-status").textContent.includes("moment 2")')
+    for width in [1700,1100,390]:
+        call("Emulation.setDeviceMetricsOverride", {"width":width,"height":1200,"deviceScaleFactor":1,"mobile":False})
+        assert not evaluate('document.documentElement.scrollWidth>innerWidth+2'), width
+    call("Emulation.setDeviceMetricsOverride", {"width":1700,"height":1400,"deviceScaleFactor":1,"mobile":False})
+    evaluate('document.getElementById("large-text-toggle").click();document.getElementById("movie-controls").scrollIntoView()')
+    assert not evaluate('document.documentElement.scrollWidth>innerWidth+2')
+    screenshot=call("Page.captureScreenshot", {"format":"png"})
+    Path("/tmp/diodesim-movie-browser.png").write_bytes(base64.b64decode(screenshot["data"]))
+    evaluate('document.getElementById("movie-exit").click()')
+    assert evaluate('DiodeMovie.frame===null && !selectedDiodeFrame().animation')
+    assert evaluate('document.getElementById("map-status").textContent.includes("Captured moment")')
+    evaluate('document.getElementById("continue").click()')
+    wait('state.status==="paused" && state.snapshot.roundtrip===2 && !busy')
+    assert evaluate('state.recording.roundtrip') == 1
+    assert not errors, errors
+    ws.close()
+    print("Movie browser PASS: requested recording, auto pause, all three maps, peak agreement, single-step slider, playback, moment selection, responsive/large text, restore snapshots, continuation; no JS exceptions")
+
+
+if __name__ == "__main__":
+    main()

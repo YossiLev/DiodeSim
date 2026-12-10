@@ -34,6 +34,8 @@ def service(tmp_path):
         with urllib.request.urlopen(req, timeout=15) as response:
             if path == "/":
                 return response.read().decode()
+            if path.startswith("/api/recording/frame"):
+                return response.read()
             return json.load(response)
     try:
         yield request
@@ -138,3 +140,60 @@ def test_section_delay_mode_survives_api_checkpoint_load(service):
     service("/api/load", {"id": saved["id"]})
     restored = service("/api/state")
     assert restored["snapshot"] == done["snapshot"]
+
+
+def test_on_demand_recording_api_pauses_and_streams_individual_frames(service):
+    import numpy as np
+    req = service
+    c = Configuration.from_dict({"nx":16,"nz":20,"temporal_substeps":2,"arm_mode":"delay_only"})
+    req("/api/reset", {"config":c.to_dict()})
+    req("/api/record", {})
+    ready = wait_for(req, "/api/state", lambda s:s["status"]=="paused" and s.get("recording_status")=="ready",timeout=30)
+    meta = ready["recording"]
+    assert ready["snapshot"]["step"] == meta["end_step"] == c.roundtrip_steps
+    assert 1 <= len(meta["clips"]) <= 3
+    clip = meta["clips"][0]
+    raw = req(f'/api/recording/frame?id={meta["id"]}&clip=0&frame={clip["peak_frame"]}')
+    data = np.frombuffer(raw,dtype="<f4")
+    frame = data[:3*20*16].reshape(3,20,16)
+    air = data[3*20*16:].reshape(2,40,16)
+    peak = ready["snapshot"]["diode_captures"]["events"][0]["maps"]
+    np.testing.assert_allclose(frame,np.array([peak["plus"],peak["minus"],peak["carriers"]]),rtol=1e-6,atol=1e-20)
+    expected_air = ready["snapshot"]["diode_captures"]["events"][0]["near_field"]
+    for direction, key in enumerate(("plus", "minus")):
+        expected = np.array([row if row is not None else [float("nan")]*16 for row in expected_air[key]])
+        np.testing.assert_allclose(air[direction],expected,rtol=1e-6,atol=1e-18,equal_nan=True)
+    assert meta["near_field"]["z_mm"] == expected_air["z_mm"]
+    revision = ready["snapshot_revision"]
+    scalar = req("/api/state?since_snapshot="+revision)
+    assert "snapshot" not in scalar
+    assert "recording" not in scalar
+    assert len(json.dumps(scalar)) < 1024
+    assert "frames.bin" not in json.dumps(scalar)
+    for suffix in ("clip=0&frame=-1", "clip=20&frame=0", "clip=bad&frame=0"):
+        with pytest.raises(urllib.error.HTTPError):
+            req(f'/api/recording/frame?id={meta["id"]}&{suffix}')
+    # Playback does not advance the state; another ordinary step does not replace the movie.
+    assert req("/api/state")["snapshot"]["step"] == c.roundtrip_steps
+    req("/api/advance", {"roundtrips":1})
+    resumed = wait_for(req,"/api/state",lambda s:s["status"]=="paused" and s["snapshot"]["roundtrip"]==2)
+    assert resumed["recording"]["id"] == meta["id"]
+    req("/api/record", {})
+    replaced = wait_for(req,"/api/state",lambda s:s["status"]=="paused" and s.get("recording_status")=="ready" and s["recording"]["id"]!=meta["id"],timeout=30)
+    assert replaced["snapshot"]["roundtrip"] == 3
+    with pytest.raises(urllib.error.HTTPError):
+        req(f'/api/recording/frame?id={meta["id"]}&clip=0&frame=0')
+    req("/api/reset", {"config":c.to_dict()})
+    assert req("/api/state")["recording"] is None
+
+
+def test_record_during_run_selects_following_complete_roundtrip(service):
+    req = service
+    c = Configuration.from_dict({"nx":16,"nz":20,"arm_mode":"delay_only"})
+    req("/api/reset", {"config":c.to_dict()})
+    req("/api/advance", {"roundtrips":100})
+    req("/api/record", {})
+    ready=wait_for(req,"/api/state",lambda s:s["status"]=="paused" and s.get("recording_status")=="ready",timeout=30)
+    assert 2 <= ready["recording"]["roundtrip"] < 100
+    assert ready["recording"]["end_step"] == ready["snapshot"]["step"]
+    assert ready["recording"]["start_step"]+c.roundtrip_steps == ready["snapshot"]["step"]

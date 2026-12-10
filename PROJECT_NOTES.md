@@ -1,6 +1,6 @@
 # DiodeSim — project and physics handoff
 
-Last updated: 2026-12-09 (Asia/Jerusalem).
+Last updated: 2026-12-10 (Asia/Jerusalem).
 
 ## Purpose and current stage
 
@@ -1237,3 +1237,159 @@ Outstanding scientific/numerical issues and suggested next steps:
   external spatial propagation and timing, not those collision mechanisms.
 - Future conveniences: mirror-distance sweeps, load active geometry back into
   bench controls, optional actual retarded mirror sampling, measured apertures.
+
+
+## On-demand diode pulse animation — 2026-12-10
+
+User requested a **Record on next roundtrip** button above the Forward intensity
+card in Inside the diode. Record only on request, retain the top three strong
+moments with ±50 ps windows at the finest simulation time step, pause when the
+recorded RT finishes, then play/scrub both directions on existing diode charts.
+
+Explicit answers to clarification:
+
+- **Clip the window at round-trip boundaries**, rather than extending into the
+  adjacent RT.
+- **Record the next complete RT after the current one finishes**, retain the
+  existing **10 cm minimum separation**, and keep recordings **temporary until
+  replaced or server shutdown**. From an already paused boundary, the immediately
+  following RT is the next complete RT. Pressing Record also starts it.
+
+Completed:
+
+- Added Record button, target/build status, moment selector, **Play beam intensity**
+  / Pause playback, **Previous frame**, **Next frame**, time slider with absolute
+  and peak-relative time, playback rate, and **Return to snapshots**. Slider step
+  is exactly one solver dt. Both intensity maps and the lateral slice update;
+  synchronized carrier frames are also included so that chart is not misleading.
+  Normal chart snapshots remain available. Playback does not advance the solver.
+- New `diodesim/animation.py`: at the selected RT's starting boundary, save a
+  temporary uncompressed checkpoint. Run that RT normally and pause its live
+  state. Use existing separated `capture_events` to choose up to three centers.
+  Replay from the seed in an independent solver and extract only the selected
+  windows, preserving fields/RNGs of the live simulation. No movie data or seed
+  checkpoints are created during ordinary, unrequested round trips.
+- Frame indices are inclusive `[max(start,p-floor(50/dt)),
+  min(end,p+floor(50/dt))]`, including the seed's exact starting-boundary state
+  where needed. Thus samples stay inside ±50 ps and inside that RT, with no
+  temporal/spatial decimation. Peak-ranking method remains the existing exact
+  global strongest / approximate separated secondary bin candidates; it is not
+  replaced by a claim of exact constrained top-three ranking.
+- FrameSink stores float32 `[frames,3,nz,nx]`: forward intensity, backward
+  intensity, normalized shared carriers. All physical calculations remain
+  complex128/float64. Disk mmap avoids holding entire clips as RAM/JSON arrays.
+  Per-clip optical maximum provides constant shared colors through playback;
+  the existing explicit fixed-scale preference still takes precedence.
+- Native ABI bumped **7 → 8**, backend `c-fftw-cpu-8`; optional record_count and
+  four sink pointers added. C copies each selected step directly into mapped
+  output during replay. Reference Python records at the identical completed-step
+  point. Unrequested native runs only test a zero record count, with no frame
+  allocation/copy. Native library rebuilt using the project virtual environment.
+- Worker supports record arming, overrides previous run target with the selected
+  RT end, and status `recording` while the live solver is frozen for replay.
+  HTTP commands/progress are serviced at safe callbacks; state replacement is
+  blocked during building. **Pause cancels an armed recording**. New-run/load/import
+  remove a movie; ordinary Continue retains it until replaced.
+- API: POST `/api/record`, GET `/api/recording/frame?id=...&clip=...&frame=...`.
+  A frame is binary float32 in the documented field order. IDs/indices are
+  validated; stale IDs cannot read a replacement movie. Full movie arrays are
+  never included in regular state polls/snapshots or saved checkpoints. Metadata
+  accompanies graph revisions; unchanged-revision polls omit it as well as maps.
+- New `web/animation.js`: fetches frames on demand, with request cancellation and
+  generation checks for rapid scrubbing. Bounded browser cache (up to eight frames
+  / ~16 MB, apart from a single larger frame); frames are never skipped during
+  playback, which slows for actual fetch/render time. Only diode charts redraw
+  per movie frame. No exterior air fields are invented; playback shows the diode.
+- Budget checks before arming: estimated upper-bound frame size <=8 GB, plus
+  sufficient free temporary disk for frames/checkpoint. Estimate is visible before
+  pressing Record. Full grids can require gigabytes; this is on-demand only.
+  A parent-owned temporary root also cleans files if worker shutdown requires
+  termination. Movies are not portable checkpoints and are cleared on shutdown.
+- README.md, MODEL.md and HOW_TO_RUN.md describe workflow, clipping, replay costs,
+  precision, storage, and ABI. No added dependencies. User server/saved simulations
+  were not restarted or overwritten. Restart server and hard-refresh browser to
+  load the new code; native engine already rebuilt on this computer.
+
+Verification:
+
+- New numerical tests compare every selected original and replayed frame in both
+  backends, include clipped boundary frames, verify live fields/output/RNG identity,
+  test sink transparency, budget/empty cases, stale IDs/indices and file cleanup.
+- HTTP tests cover automatic pause, binary peak-frame agreement with existing
+  snapshots, lazy data delivery, movie retention on Continue, replacement/reset,
+  and arming during an active run for the following complete RT.
+- Existing scalar-only progress test initially detected extra idle metadata keys;
+  corrected idle progress to preserve its original minimal event format. Added
+  explicit coverage that unchanged-revision polls omit movie metadata/arrays.
+- Isolated headless Chrome passed all existing smoke + optics workflows and new
+  `tests/browser_movie.py`: recording, pause, synchronized maps/peak agreement,
+  play/pause, one-dt stepping, scrubbing without stale responses, moment selection,
+  snapshot restoration, Continue, narrow/large-text layouts, no JS exceptions.
+  Inspected `/tmp/diodesim-movie-browser.png`. User server was not touched.
+- Node optics model and client progress tests pass. Full regression suite:
+  **115 passed in 38.32 seconds** (`DIODESIM_THREADS=2`), with local socket permission
+  for isolated HTTP fixtures. Final HTTP/progress checks after metadata polling
+  refinement: **10 passed**.
+
+Outstanding / suggested next steps:
+
+- User review with an established pulse train and their preferred fine dt; first-RT
+  movies may show noise rather than formed pulses, as expected.
+- Recording temporarily needs a second solver state and roughly one RT of replay
+  computation. Large fine grids also need the estimated disk storage. Optimize
+  only if profiling shows this requested operation is problematic.
+- Movie frame precision is float32 for display; raw coherent fields/phases and
+  exterior fields are not movies. Add exports/exterior animation only if requested.
+- Physical limitations and optical calibration tasks in the preceding entry remain.
+
+
+## Include surroundings in diode movies — 2026-12-10
+
+User corrected the intended animation extent: show **the full diode and its air
+surroundings on both sides, exactly as in the single-snapshot view**. This supersedes
+prior diode-only movie scope; all earlier timing, clip selection and temporary
+recording decisions remain.
+
+Completed:
+
+- `Recording.build` reconstructs the existing near-facet fields at every selected
+  frame via `nearfield.reconstruct`, after the independent solver replay. It uses
+  the same facet trace/interpolation, diffraction, incoming-return previews, first
+  active lens/short-arm limits and unavailable-data handling as static snapshots.
+- Movie extent is one chip length of air per side: z from −L to 2L, with the diode
+  at 0..L. Exterior longitudinal sampling is the existing `near_cells=min(nz,128)`
+  per side. Frame time spacing is still the finest solver dt; exterior accuracy
+  still reflects the reported facet trace sampling, as it does in static views.
+- Additional float32 disk map `[frames,2,2*near_cells,nx]` holds exterior forward
+  and backward intensities. API frame bytes concatenate the original diode
+  `[3,nz,nx]` maps with that exterior block. Metadata adds `near_shape` and
+  `near_field` (z coordinates, samples per side, trace dt). No movie arrays are
+  added to polling responses or checkpoints.
+- Client decodes exterior fields into the same near-field shape as snapshots;
+  NaN/unavailable rows become null and display gray. Both optical maps and exterior
+  lateral slices animate. Carrier frames stay confined to material, as before.
+  Per-clip fixed optical maxima now cover both diode and air intensities.
+- Server/UI budget estimates, stored byte counts and cleanup include both files;
+  the existing 8 GB recording cap remains. Ordinary runs acquire no extra movie
+  computation/storage; only requested clips reconstruct these frames.
+- Updated UI hints, README.md, MODEL.md and HOW_TO_RUN.md to describe expanded
+  extent and binary layout. **No C or ABI change** for this correction (ABI 8);
+  restart the server and hard-refresh the browser, no new C rebuild required.
+
+Verification:
+
+- Both backend movie tests compare every exterior frame with snapshot reconstruction,
+  including RT-edge clipping, and verify live fields/RNGs remain unchanged.
+- New full/delay-only tests check late incoming previews before RT end and gray
+  regions beyond a lens. Numerical movie tests: **7 passed**.
+- HTTP test compares binary exterior peak maps and z coordinates with existing
+  captured snapshot fields. Browser movie checks now verify exterior z ranges,
+  both surrounding slice positions and complete heatmap extent.
+- Final full suite: **117 passed in 40.17 seconds** (`DIODESIM_THREADS=2`).
+  All isolated browser smoke, optics and movie workflows passed with no JS
+  exceptions. Inspected `/tmp/diodesim-movie-browser.png`: both optical maps span
+  −L..2L with facet markers, and the exterior slice displays recorded data.
+
+Next: inspect an established pulse train in the expanded view. Near-field accuracy,
+coarse facet trace warnings, finite lateral windows and ideal optics limits remain
+those of the snapshot diagnostic; no additional physics was introduced here.

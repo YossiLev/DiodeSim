@@ -224,6 +224,7 @@ function heatmap(id,data,carrier=false,opticalPeak=null,near=null){
   ctx.textAlign="right";ctx.fillText(`max ${fmt(peak)}`,w-r,14*textScale);
 }
 function selectedDiodeFrame() {
+  if(globalThis.DiodeMovie?.frame)return globalThis.DiodeMovie.frame;
   const s=state.snapshot, captures=s.diode_captures, event=diodeMoment==="current"?null:captures?.events?.[Number(diodeMoment)];
   return {maps:event?.maps||s.maps, near:event?event.near_field:s.near_field, event, captures};
 }
@@ -234,7 +235,7 @@ function opticalPeak(frame){
 function opticalSlice(frame, position){
   const s=state.snapshot, length=s.config.gain_length_mm+s.config.absorber_length_mm;
   const near=position<0||position>length, source=near?frame.near:frame.maps;
-  const rows=near?(source?.z_mm||[]):s.axes.z_mm;
+  const rows=near?(source?.z_mm||[]):(frame.axes||s.axes).z_mm;
   if(!rows.length)return [[],[]];
   let index=0;
   for(let i=1;i<rows.length;i++)if(Math.abs(rows[i]-position)<Math.abs(rows[index]-position))index=i;
@@ -249,6 +250,7 @@ function renderCaptureControls() {
   if(!select.value)select.value="0";
 }
 function describeDiodeFrame(frame) {
+  if(frame.animation){globalThis.DiodeMovie.describe();return;}
   const s=state.snapshot,e=frame.event,c=frame.captures;
   $("map-status").textContent=(e
     ? `Captured moment ${Number(diodeMoment)+1} from RT ${c.roundtrip} · absolute time ${fmt(e.time_ns,4)} ns · ${fmt(e.within_roundtrip_ps,2)} ps into that round trip.`
@@ -259,20 +261,23 @@ function describeDiodeFrame(frame) {
     ? `Total intensity ${fmt(e.total_intensity)} a.u. · forward ${fmt(e.forward_intensity)} · backward ${fmt(e.backward_intensity)}. Up to 3 selected candidates, ≥${fmt(c.minimum_separation_ps,1)} ps apart (10 cm), including across the round-trip seam. Every time step is tested; candidates are maxima in ${fmt(c.candidate_bin_ps,1)} ps bins; strongest is exact, secondary selection is approximate.`
     : "Strong moments are collected at every solver step and published after a completed round trip. Ranking uses the sum of forward and backward intensity over the diode; it does not specifically rank collisions.";
 }
-function drawAll(){
-  if(!$("optics").hidden){globalThis.DiodeOpticsUI?.redraw();return;}
-  if(!state?.snapshot)return;const s=state.snapshot;
-  chart("train-chart",[s.train],"Time within cavity window (ns)","Output power (a.u.)");chart("history-chart",[s.history],"Completed round trips","Energy (a.u.)");chart("pulse-chart",[s.pulse],"Local time from strongest peak (ps)");
-  const frame=selectedDiodeFrame(), maps=frame.maps;
+function drawDiode(){
+  const s=state.snapshot, frame=selectedDiodeFrame(), maps=frame.maps;
   describeDiodeFrame(frame);
-  const mapPeak=opticalPeak(frame);
+  const mapPeak=frame.animation?frame.peak:opticalPeak(frame);
   heatmap("plus-map",maps.plus,false,mapPeak,frame.near?.plus);
   heatmap("minus-map",maps.minus,false,mapPeak,frame.near?.minus);
   heatmap("carriers-map",maps.carriers,true);
   const actual=Number($("slice-z").value),[plus,minus]=opticalSlice(frame,actual);
   const peak=Math.max(...plus,...minus,1e-30);
-  const profiles=[plus,minus].map((values,index)=>({x:values.length?s.axes.x_um:[],y:values.map(v=>v/peak),color:colors[index]}));
+  const profiles=[plus,minus].map((values,index)=>({x:values.length?(frame.axes||s.axes).x_um:[],y:values.map(v=>v/peak),color:colors[index]}));
   chart("slice-chart",profiles,"Lateral position (μm)",plus.length||minus.length?"Intensity · teal +z / orange −z":"Field data unavailable at this position");
+}
+function drawAll(){
+  if(!$("optics").hidden){globalThis.DiodeOpticsUI?.redraw();return;}
+  if(!state?.snapshot)return;const s=state.snapshot;
+  chart("train-chart",[s.train],"Time within cavity window (ns)","Output power (a.u.)");chart("history-chart",[s.history],"Completed round trips","Energy (a.u.)");chart("pulse-chart",[s.pulse],"Local time from strongest peak (ps)");
+  drawDiode();
   drawOpticalSpectrum();
   chart("rf-chart",[s.rf],"Frequency (GHz)","Relative power (dB)",[0,1,-120,0]);chart("compression-chart",[s.pulse,s.compressed],"Local time (ps)","Teal: output · orange: compressed");chart("ac-chart",[s.autocorrelation],"Delay (ps)","Normalized autocorrelation");
   const channel=s.channels[$("observation").value];chart("spatial-chart",[channel],channel.unit==="mrad"?"Lateral angle (mrad)":"Lateral position (μm)");
@@ -284,14 +289,15 @@ function renderProgress(){
   $("run-status").textContent=state.status;$("run-position").textContent=`RT ${fmt(p.fractional_roundtrip,3)} · ${fmt(p.time_ns,3)} ns`;
   $("run-target").textContent=state.status==="running"?`Automatic pause at RT ${fmt(state.target_roundtrip,0)} · Pause requests next round-trip boundary`:"Paused state is preserved. Continue advances the requested additional round trips.";
   $("progress").value=state.status==="running"?p.fractional_roundtrip/Math.max(state.target_roundtrip,1):(p.step>0?1:0);
-  for(const id of ["new-run","continue","checkpoint","load-checkpoint","import-checkpoint"] )$(id).disabled=state.status==="running"||busy;
+  for(const id of ["new-run","continue","checkpoint","load-checkpoint","import-checkpoint"] )$(id).disabled=["running","recording"].includes(state.status)||busy;
   $("pause").disabled=state.status!=="running"||busy;
-  $("analyze").disabled=state.status==="running"||busy;
-  $("export-traces").disabled=state.status==="running"||busy;
+  $("analyze").disabled=["running","recording"].includes(state.status)||busy;
+  $("export-traces").disabled=["running","recording"].includes(state.status)||busy;
+  globalThis.DiodeMovie?.sync(state);
   if(state.error)message(state.error,true);
 }
 function renderCalculationStatus(){
-  const calculating=state?.status==="running"||studyState?.status==="running"||studyState?.status==="pausing";
+  const calculating=["running","recording"].includes(state?.status)||studyState?.status==="running"||studyState?.status==="pausing";
   document.documentElement.toggleAttribute("data-calculating",calculating);
   const icon=$("tab-icon"),path=calculating?"/favicon-calculating.svg":"/favicon.svg";
   if(icon.getAttribute("href")!==path)icon.setAttribute("href",path);
@@ -382,7 +388,7 @@ bind("unlink-geometry",async()=>{draft.optics_geometry=null;buildForm();message(
 bind("reset-draft",async()=>{draft={...defaults};buildForm();message("Draft restored to defaults. Current run is unchanged.");});
 bind("analyze",analyze);$("m2").onchange=()=>action(analyze);
 $("spectrum-axis").onchange=drawOpticalSpectrum;
-$("diode-moment").onchange=()=>{diodeMoment=$("diode-moment").value;drawAll();};
+$("diode-moment").onchange=()=>{globalThis.DiodeMovie?.exit(false);diodeMoment=$("diode-moment").value;drawAll();};
 $("observation").onchange=render;$("slice-z").oninput=()=>{$("slice-label").textContent=Number($("slice-z").value).toFixed(2)+" mm";drawAll();};
 $("fixed-scale").onchange=()=>{fixedMapPeak=$("fixed-scale").checked&&state?.snapshot?opticalPeak(selectedDiodeFrame()):null;drawAll();};
 bind("export-traces",async()=>{if(!state?.snapshot)throw new Error("No numerical state");download("diodesim-traces.json",state.snapshot);});

@@ -136,7 +136,7 @@ instantaneous. At 21.11 seconds/RT, 1,000 RT extrapolates to about 5.9 hours;
 1,000 RT were not run. Arm bypass itself still makes little difference.
 
 Rebuild the C library and restart the server after updating. The new backend is
-`c-fftw-cpu-7` (ABI 7). The earlier pipelined-engine timings above used the
+`c-fftw-cpu-8` (ABI 8). The earlier pipelined-engine timings above used the
 reference single-sample section scheme; the optional section-delay algorithm below
 can reduce work further. Existing checkpoint states load with an environment
 warning. Same-version checkpoint continuation remains bitwise reproducible in the
@@ -412,4 +412,42 @@ and spatial–spectral grating coupling remain unmodeled. Lateral sampling warni
 flag wavefront resolution; refine the grid/window before trusting M² or loss.
 
 Rebuild the native backend with `.venv/bin/python -m diodesim.build_native`, restart
-the server, and refresh the browser after this update. The C interface is ABI 7.
+the server, and refresh the browser after this update. The C interface is ABI 8.
+
+
+### On-demand diode pulse animation
+
+In **Inside the diode**, choose **Record on next roundtrip** above the forward
+intensity card. During a run this finishes the current round trip, records the
+next complete one, and pauses automatically. From a paused round-trip boundary it
+runs and records the next round trip directly. The requested round trip overrides
+the previous run target. **Pause** cancels an armed recording.
+
+The three existing strongest, separated moments define movie centers (same 10 cm
+minimum separation and candidate-ranking method as snapshots). Each clip covers
+up to 50 ps before/after its peak, clipped at the round-trip boundaries, with every
+solver Δt and every diode grid cell retained. Edge times fall on existing samples
+inside the requested ±50 ps interval. Forward/backward intensities and carrier
+population are synchronized. Both optical maps include one chip length of air on
+each side, matching the snapshot view. Gray marks unavailable field data; lens
+limits and facet-trace sampling are the same as the snapshot reconstruction.
+
+Once ready, choose a moment and **Play beam intensity**, or scrub with the slider
+and **Previous/Next frame**. The selected frame appears in the ordinary diode maps
+and lateral slice; playback does not advance the simulation. Playback visits every
+frame, slowing down for transfer/rendering as needed. **Return to snapshots**
+restores the usual chart selection. A shared optical scale is fixed across each
+clip, unless you explicitly selected the chart's existing fixed-scale option.
+
+Only requested runs incur recording work. A temporary checkpoint and deterministic
+replay extract those short windows after the live run pauses; this adds roughly a
+round trip of computation for that request without changing its fields or noise
+streams. Float32 display frames are disk mapped and fetched individually, with a
+small browser cache, rather than put in polling snapshots. Large fine grids can
+require gigabytes of temporary storage; an estimate appears before recording.
+The 8 GB recording budget and available disk space are checked before arming.
+Recordings are replaced by a new request, cleared by new-run/load/import, and
+removed on server shutdown. They are not included in saved checkpoints.
+
+This feature uses native ABI **8**. Rebuild with
+`.venv/bin/python -m diodesim.build_native` and restart the server after updating.
