@@ -136,7 +136,7 @@ instantaneous. At 21.11 seconds/RT, 1,000 RT extrapolates to about 5.9 hours;
 1,000 RT were not run. Arm bypass itself still makes little difference.
 
 Rebuild the C library and restart the server after updating. The new backend is
-`c-fftw-cpu-6` (ABI 6). The earlier pipelined-engine timings above used the
+`c-fftw-cpu-7` (ABI 7). The earlier pipelined-engine timings above used the
 reference single-sample section scheme; the optional section-delay algorithm below
 can reduce work further. Existing checkpoint states load with an environment
 warning. Same-version checkpoint continuation remains bitwise reproducible in the
@@ -291,8 +291,8 @@ allocations and unresolved contact regions, but passing validation does not esta
 physical or numerical convergence.
 
 No coherent carrier grating, explicit material polarization, carrier transport,
-calibrated semiconductor gain/absorption spectrum, thermal response, or general
-ABCD/spatial–spectral grating propagation is implemented yet. Consequently this
+calibrated semiconductor gain/absorption spectrum, thermal response, or coupled
+spatial–spectral grating propagation is implemented yet. Consequently this
 version cannot establish the proposed coherent collision mechanism or predict the
 experimental pulse duration. Pulse-count diagnostics are local maxima above a
 threshold, not an automatic declaration of mode locking.
@@ -347,7 +347,7 @@ actual browser controls, portable checkpoint import, M², navigation, comparison
 and a sweep. It is not required to start the app.
 
 
-### Independent optical geometry test bed
+### Optical geometry test bed and simulation integration
 
 Open **06 · Optics test bed** to investigate slow (horizontal) and fast (vertical)
 Gaussian beam propagation independently of the running simulation. Each arm has
@@ -361,8 +361,9 @@ Solid filled envelopes show outgoing light; dashed orange envelopes show the
 flat-mirror return. Whole-cavity and facet-region views support equal-mm geometry
 or explicitly enlarged transverse scales. Beam-size readings and round-trip ABCD
 matrices are available below the drawings. The test bed stores its own settings
-in the browser and exports/imports separate optics JSON files. It never applies
-these optics to the numerical solver or its checkpoints.
+in the browser and exports/imports separate optics JSON files. Editing these controls
+leaves the running simulation unchanged. Use **Stage geometry for new simulation**,
+review the setup, then **Start new run** to apply it.
 
 This is an ideal paraxial thin-lens investigation, with facet waists and M²=1.
 Physical opening dimensions and Gaussian mode diameter are distinct. The large
@@ -387,4 +388,28 @@ one meeting point at the group-delay midpoint between mirrors; other spacings ca
 give two meeting locations. The test bed reports positions inside the chip or
 outside either facet and marks them in both drawings. These are kinematic
 predictions for two circulating pulses, not measurements from the simulation.
-All new results remain confined to the test bed.
+The pulse-spacing assumption and Gaussian source controls remain confined to the
+test bed; numerical pulses still emerge from noise.
+
+
+For a geometry-linked run, each arm delay is `2 × mirror distance / c`, rounded to
+one simulation time sample. The cavity frequency is derived from these two delays
+and two chip transits. The old frequency/collision and B/C inputs are disabled.
+The solver propagates the arbitrary complex **slow-axis field** with the full
+facet-to-facet ABCD matrix. Mirror profiles use the separate facet-to-mirror map
+and a wider lateral grid. Fast-axis geometry remains a test-bed calculation.
+
+Staging also copies wavelength, group index, total chip length (preserving the
+setup's gain/absorber length ratio), and horizontal stripe width. The left-arm
+temporal grating/filter is retained by default; its checkbox allows bypassing it
+while keeping spatial optics active. The delay-only speed-test mode still bypasses
+all arm optics. Old configurations/checkpoints retain their legacy arm model.
+
+Mirror averages project the outgoing-facet samples of the displayed round trip
+onto the mirror. They are referenced to that facet time window, rather than a
+separately delayed mirror-time record. Lens glass delay, finite lens apertures,
+and spatial–spectral grating coupling remain unmodeled. Lateral sampling warnings
+flag wavefront resolution; refine the grid/window before trusting M² or loss.
+
+Rebuild the native backend with `.venv/bin/python -m diodesim.build_native`, restart
+the server, and refresh the browser after this update. The C interface is ABI 7.

@@ -44,8 +44,8 @@ function buildForm() {
     device:[
       ["orientation","Diode orientation"],["wavelength_nm","Wavelength (nm)"],["gain_length_mm","Gain length (mm)"],["absorber_length_mm","Absorber length (mm)"],
       ["stripe_width_um","Electrical stripe width (μm)"],["group_index","Group index","Estimated"],["effective_index","Effective phase index","Estimated"],
-      ["fundamental_mhz","Fundamental frequency (MHz)"],["gain_current_a","Gain current (A)"],["absorber_bias_v","Reverse-bias magnitude (V)"]],
-    arm:[["arm_mode","External-arm calculation"],["collision_mm","Nominal collision z (mm)","Derived equal-spacing optical midpoint; actual pulse positions are not prescribed"],
+      ["fundamental_mhz",draft.optics_geometry?"Cavity 1/T (MHz, mirror-derived)":"Fundamental frequency (MHz)"],["gain_current_a","Gain current (A)"],["absorber_bias_v","Reverse-bias magnitude (V)"]],
+    arm:[["arm_mode","External-arm calculation"],["temporal_filter_enabled","Left-arm grating / bandwidth filter"],["collision_mm","Nominal collision z (mm)","Derived equal-spacing optical midpoint; actual pulse positions are not prescribed"],
       ["output_fraction","Output power fraction (0–1)"],["grating_gdd_ps2","Grating GDD / arm visit (ps²)"],["filter_bandwidth_thz","Lumped filter RMS bandwidth (THz)","Provisional replacement for a calibrated material bandwidth"],
       ["left_b_m","Left arm B (m)"],["right_b_m","Right arm B (m)"],["left_c_inv_m","Left arm C (m⁻¹)"],["right_c_inv_m","Right arm C (m⁻¹)"]],
     material:[["gain_recovery_ps","Gain recovery (ps)"],["absorber_recovery_ps","Absorber recovery at 4.8 V (ps)","Assumed τ ∝ (4.8 / V)²"],
@@ -61,10 +61,13 @@ function buildForm() {
       if(key==="arm_mode"){
         const d=document.createElement("div"),l=document.createElement("label"),s=document.createElement("select");
         l.textContent=label;l.htmlFor="config-arm_mode";s.id=l.htmlFor;
-        for(const [value,text] of [["full","Full: dispersion and B/C maps"],["delay_only","Speed test: delay and output coupling only"]])s.add(new Option(text,value));
+        for(const [value,text] of [["full","Full spatial optics (ABCD when linked)"],["delay_only","Speed test: delay and output coupling only"]])s.add(new Option(text,value));
         s.value=draft.arm_mode||"full";s.onchange=()=>{draft.arm_mode=s.value;};
-        const hint=document.createElement("p");hint.className="hint";hint.textContent="Delay-only bypasses arm dispersion, spectral filtering, B/C maps and mirror loss. Diode physics stays active. Apply with Start new run.";
+        const hint=document.createElement("p");hint.className="hint";hint.textContent="Delay-only bypasses arm dispersion, spectral filtering, spatial maps and mirror loss. Diode physics stays active. Apply with Start new run.";
         d.append(l,s,hint);holder.append(d);
+      }else if(key==="temporal_filter_enabled"){
+        const d=document.createElement("div"),l=document.createElement("label"),select=document.createElement("select");l.htmlFor="config-temporal-filter";l.textContent=label;select.id=l.htmlFor;
+        select.add(new Option("Enabled: current GDD and bandwidth","true"));select.add(new Option("Bypassed: spatial optics still active","false"));select.value=String(draft.temporal_filter_enabled!==false);select.onchange=()=>{draft.temporal_filter_enabled=select.value==="true";};d.append(l,select);holder.append(d);
       }else if(key==="orientation"){
         const d=document.createElement("div"),l=document.createElement("label"),s=document.createElement("select");l.textContent=label;l.htmlFor="config-orientation";s.id=l.htmlFor;
         for(const [value,text] of [["absorber_right","Gain → absorber (SA on right)"],["absorber_left","Absorber → gain (SA on left)"]]){const o=new Option(text,value);s.add(o);}
@@ -73,6 +76,15 @@ function buildForm() {
     }
   }
   syncOrientationControls();
+  const linked=!!draft.optics_geometry;
+  $("geometry-draft-status").textContent=linked?`New-run draft uses Optics geometry: left mirror ${draft.optics_geometry.left.mirror_mm} mm, right mirror ${draft.optics_geometry.right.mirror_mm} mm from their facets. Mirror distances set delays; slow-axis ABCD sets arm propagation.`:"New-run draft uses the legacy frequency/collision and B/C controls. Stage geometry from Optics test bed to use physical mirror distances and ABCD maps.";
+  $("unlink-geometry").hidden=!linked;
+  if(linked){
+    const g=draft.optics_geometry,L=draft.gain_length_mm+draft.absorber_length_mm,ng=draft.group_index,op=(g.left.mirror_mm+g.right.mirror_mm+ng*L)/2-g.left.mirror_mm;
+    $("config-fundamental_mhz").value=1e6/(2*(g.left.mirror_mm+g.right.mirror_mm+ng*L)/.299792458);
+    $("config-collision_mm").value=op<0?op:op>ng*L?L+op-ng*L:op/ng;
+    for(const key of ["fundamental_mhz","collision_mm","left_b_m","right_b_m","left_c_inv_m","right_c_inv_m"]){$("config-"+key).disabled=true;}
+  }
 }
 function syncOrientationControls(){
   if(!draft)return;
@@ -91,7 +103,7 @@ function view() {
   document.querySelectorAll(".view").forEach(n=>n.hidden=n.id!==current);
   document.querySelectorAll(".nav a").forEach(n=>{n.classList.toggle("active",n.hash===`#${current}`);if(n.hash===`#${current}`)n.setAttribute("aria-current","page");else n.removeAttribute("aria-current");});
   document.body.classList.toggle("optics-view",current==="optics");
-  $("workspace-subtitle").textContent=current==="optics"?"Independent Gaussian beam geometry · editable optics · no simulation changes":"Actual numerical state · provisional physics · no prescribed pulse count";
+  $("workspace-subtitle").textContent=current==="optics"?"Gaussian optical geometry · stage for a new simulation run":"Actual numerical state · provisional physics · no prescribed pulse count";
   $("view-title").textContent=titles[current];requestAnimationFrame(drawAll);
 }
 function canvasContext(canvas) {
@@ -297,11 +309,11 @@ function render(){
     ? `Graphs update at completed round trips; intermediate updates carry only round-trip/time numbers. Spectra, autocorrelation and compression ${analysis.step==null?"have not been computed":`are from RT ${fmt(analysis.roundtrip,3)}`}. They refresh automatically when the run pauses.`
     : `Full temporal diagnostics computed at RT ${fmt(analysis?.roundtrip ?? s.fractional_roundtrip,3)}. Repeated views reuse the cached analysis.`;
   $("metric-rt").textContent=s.roundtrip;$("metric-energy").textContent=fmt(m.output_energy_au);$("metric-width").textContent=fmt(m.fwhm_ps,2);$("metric-peaks").textContent=m.peaks_above_30_percent;
-  $("model-notice").textContent=`Uncalibrated numerical prototype. ${c.arm_mode==="delay_only"?"DELAY-ONLY ARM TEST: dispersion, filtering, B/C maps and mirror loss bypassed. ":""}Δt ${fmt(d.dt_ps,4)} ps; ${c.nz} × ${c.nx} diode cells. ${(c.temporal_substeps||1)>1?`EXPERIMENTAL SECTION DELAYS: ${c.temporal_substeps} temporal samples per section; compare finer material grids. `:""} ${d.dt_ps>.1?"Coarse grid: unsuitable for resolving a 1 ps pulse accurately. ":"Resolution still requires convergence checks. "}No coherent carrier grating, material-polarization dynamics, or carrier diffusion yet. Powers and saturation scales are normalized.`;
+  $("model-notice").textContent=`Uncalibrated numerical prototype. ${c.arm_mode==="delay_only"?"DELAY-ONLY ARM TEST: dispersion, filtering, spatial maps and mirror loss bypassed. ":""}Δt ${fmt(d.dt_ps,4)} ps; ${c.nz} × ${c.nx} diode cells. ${(c.temporal_substeps||1)>1?`EXPERIMENTAL SECTION DELAYS: ${c.temporal_substeps} temporal samples per section; compare finer material grids. `:""} ${d.dt_ps>.1?"Coarse grid: unsuitable for resolving a 1 ps pulse accurately. ":"Resolution still requires convergence checks. "}No coherent carrier grating, material-polarization dynamics, or carrier diffusion yet. Powers and saturation scales are normalized.`;
   $("model-notice").classList.toggle("warning",d.dt_ps>.1);
   const chip=$("chip-order");chip.replaceChildren();for(const key of c.orientation==="absorber_right"?["gain","absorber"]:["absorber","gain"]){const n=document.createElement("span");n.className=key;n.textContent=key==="gain"?`Gain · ${c.gain_length_mm} mm`:`SA · ${c.absorber_length_mm} mm`;chip.append(n);}
   $("orientation-label").textContent=`Absorber on ${c.orientation==="absorber_right"?"right (output arm)":"left (grating arm)"}`;
-  $("collision-label").textContent=`Nominal optical midpoint z = ${c.collision_mm} mm`;
+  $("collision-label").textContent=`Nominal equal-spacing optical midpoint z = ${fmt(d.nominal_collision_mm,4)} mm`;
   $("resolution-label").textContent=`${d.roundtrip_steps.toLocaleString()} samples / round trip`;
   $("extraction").textContent=`${fmt(c.output_fraction*100,1)}% output`;
   const length=c.gain_length_mm+c.absorber_length_mm;
@@ -311,6 +323,10 @@ function render(){
   const engine=s.environment?.backend||"unknown";
   $("backend-name").textContent=engine.startsWith("c-fftw")?"C / FFTW CPU engine":"NumPy CPU engine";
   $("backend-version").textContent=s.solver+" · "+engine+" · complex128 / float64";
+  $("mirror-description").textContent=(c.optics_geometry&&c.arm_mode==="full")?"Mirror profiles use the configured facet-to-mirror ABCD maps and separate lateral grids. Their averaging window follows the outgoing facet samples, not a half-arm arrival-time trace. The temporal grating/filter remains lumped into the full left-arm return.":"Mirror profiles assume symmetric half-arm B/C maps. Exact laboratory camera planes require a calibrated optical prescription.";
+  for(const side of ["left","right"]){const option=$("observation").querySelector(`[value="${side}_mirror"]`);option.textContent=`${side==="left"?"Left":"Right"} mirror · ${c.optics_geometry&&c.arm_mode==="full"?"one-way ABCD projection":"effective midpoint proxy"}`;}
+  $("arm-model-description").textContent=c.arm_mode==="delay_only"?"Delay-only speed test: spatial maps, temporal filtering and mirror loss are bypassed. Linked geometry still sets arm travel times.":c.optics_geometry?"Active run uses full slow-axis ABCD maps from lens/mirror geometry; draft changes apply on Start new run.":"Restricted B-then-C paraxial maps unless optical geometry is staged.";
+  if(s.spatial_warnings?.length)$("model-notice").textContent+=" "+s.spatial_warnings.join(" ");
   const facts=[["Current / reverse bias",`${c.gain_current_a} A / ${c.absorber_bias_v} V`],["Gain / absorber cells",`${d.gain_cells} / ${d.absorber_cells}`],["Master seed",c.seed],["Left / right arm delay",`${fmt(d.left_delay_ps)} / ${fmt(d.right_delay_ps)} ps`],["Actual sampled fundamental",`${fmt(d.actual_fundamental_mhz,5)} MHz`]];
   const holder=$("state-facts");holder.replaceChildren();for(const [a,b]of facts){const row=document.createElement("div");row.className="smallstat";const k=document.createElement("span"),v=document.createElement("strong");k.textContent=a;v.textContent=b;row.append(k,v);holder.append(row);}
   if(state.error)message(state.error,true);else if(s.replay_warning)message(s.replay_warning,true);drawAll();
@@ -335,6 +351,18 @@ function increment(){const value=Number($("increment").value);if(!Number.isInteg
 function readDraft(){const result={...draft};for(const n of document.querySelectorAll("[data-config]")){if(!n.value.trim())throw new Error("Fill every numerical configuration field");result[n.dataset.config]=Number(n.value);}return result;}
 function showEstimate(d){$("grid-estimate").textContent=`Δt = ${fmt(d.dt_ps,5)} ps · Δz = ${fmt(d.dz_um,3)} μm · ${d.temporal_substeps||1} time samples / section\n${d.gain_cells} gain + ${d.absorber_cells} absorber cells\n${d.roundtrip_steps.toLocaleString()} samples / round trip\nApproximate main state: ${fmt(d.estimated_state_mb,1)} MB (workspace adds overhead)`;}
 function selectedRun(){const id=$("saved-runs").value;if(!id)throw new Error("Save or import a checkpoint first");return id;}
+globalThis.applyOpticsToSimulationDraft=async function(optics, keepTemporal) {
+  if(!draft)throw Error("Wait for the server configuration before staging optics.");
+  const source=readDraft(),ratio=source.absorber_length_mm/(source.gain_length_mm+source.absorber_length_mm);
+  const geometry={version:1};
+  for(const side of ["left","right"])geometry[side]={mirror_mm:optics[side].mirrorMm,lenses:optics[side].lenses.map(l=>({type:l.type,axis:l.axis,position_mm:l.positionMm,focal_mm:l.focalMm}))};
+  const next={...source,optics_geometry:geometry,arm_mode:"full",temporal_filter_enabled:keepTemporal,
+    wavelength_nm:optics.wavelengthNm,group_index:optics.diodeGroupIndex,gain_length_mm:optics.diodeLengthMm*(1-ratio),absorber_length_mm:optics.diodeLengthMm*ratio,
+    stripe_width_um:optics.apertureSlowUm,window_width_um:Math.max(source.window_width_um,optics.apertureSlowUm*1.5)};
+  const checked=await api("/api/validate",{config:next});draft=checked.config;buildForm();showEstimate(checked.derived);
+  location.hash="setup";
+  message("Optical geometry staged for the next new run. Mirror distances set delays, full slow-axis ABCD propagates the fields, and mirror profiles use one-way ABCD. Wavelength, group index, chip length (gain/absorber ratio preserved) and stripe width were copied. Source waist/divergence and assumed pulse spacing do not seed or constrain the simulation. Click Start new run to apply.");
+};
 async function analyze(){await api("/api/analyze",{m2:$("m2").checked,compression_gdd_ps2:Number($("compressor").value)});}
 
 bind("new-run",async()=>{const roundtrips=increment();const v=await api("/api/validate",{config:readDraft()});await api("/api/reset",{config:v.config});fixedMapPeak=null;await api("/api/advance",{roundtrips});message("New numerical run started from noise.");});
@@ -350,6 +378,7 @@ bind("validate",async()=>{const v=await api("/api/validate",{config:readDraft()}
 bind("regenerate-seed",async()=>{const value=new Uint32Array(1);crypto.getRandomValues(value);draft.seed=value[0];$("config-seed").value=draft.seed;message("New draft seed selected. Start new run to use it; Continue preserves the current streams.");});
 bind("save-config",async()=>{const v=await api("/api/validate",{config:readDraft()});download("diodesim-config.json",v.config);});
 $("import-config").onchange=e=>action(async()=>{const f=e.target.files[0];if(!f)return;const config=JSON.parse(await f.text());const v=await api("/api/validate",{config});draft=v.config;buildForm();showEstimate(v.derived);message("Configuration loaded as a draft. Start new run to apply it.");e.target.value="";});
+bind("unlink-geometry",async()=>{draft.optics_geometry=null;buildForm();message("Legacy arm model selected for the next new run. Existing state is unchanged.");});
 bind("reset-draft",async()=>{draft={...defaults};buildForm();message("Draft restored to defaults. Current run is unchanged.");});
 bind("analyze",analyze);$("m2").onchange=()=>action(analyze);
 $("spectrum-axis").onchange=drawOpticalSpectrum;
@@ -384,7 +413,7 @@ bind("start-sweep",async()=>{
 });
 for(const [id,actionName]of [["pause-sweep","pause"],["resume-sweep","resume"],["stop-sweep","stop"]])bind(id,async()=>{await api(`/api/study/${actionName}`,{});await refreshStudy();});
 bind("export-sweep",async()=>{if(!studyState?.plan)throw new Error("No sweep to export");download("diodesim-sweep.json",studyState);});
-bind("compare",async()=>{if(!$("compare-a").value||!$("compare-b").value)throw new Error("Save two runs before comparing");comparison=await Promise.all([$("compare-a").value,$("compare-b").value].map(id=>api(`/api/runs/${id}`)));const [a,b]=comparison;$("compare-a-title").textContent=a.info.label;$("compare-b-title").textContent=b.info.label;const differences=Object.keys(a.info.config).filter(k=>a.info.config[k]!==b.info.config[k]).map(k=>`${k}: ${a.info.config[k]} → ${b.info.config[k]}`);$("config-diff").textContent=`A: RT ${a.info.roundtrip}, ${a.info.solver}\nB: RT ${b.info.roundtrip}, ${b.info.solver}\nDifferences:\n${differences.join("\n")||"None"}`;drawComparison();});
+bind("compare",async()=>{if(!$("compare-a").value||!$("compare-b").value)throw new Error("Save two runs before comparing");comparison=await Promise.all([$("compare-a").value,$("compare-b").value].map(id=>api(`/api/runs/${id}`)));const [a,b]=comparison;$("compare-a-title").textContent=a.info.label;$("compare-b-title").textContent=b.info.label;const differences=Object.keys(a.info.config).filter(k=>JSON.stringify(a.info.config[k])!==JSON.stringify(b.info.config[k])).map(k=>`${k}: ${JSON.stringify(a.info.config[k])} → ${JSON.stringify(b.info.config[k])}`);$("config-diff").textContent=`A: RT ${a.info.roundtrip}, ${a.info.solver}\nB: RT ${b.info.roundtrip}, ${b.info.solver}\nDifferences:\n${differences.join("\n")||"None"}`;drawComparison();});
 bind("export-comparison",async()=>{if(!comparison)throw new Error("Select and compare runs first");download("diodesim-comparison.json",comparison);});
 
 window.addEventListener("hashchange",view);window.addEventListener("resize",()=>requestAnimationFrame(drawAll));

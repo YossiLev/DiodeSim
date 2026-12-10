@@ -36,7 +36,7 @@
 /* Linked from NumPy's sampler library; uses the existing checkpointable RNGs. */
 extern void random_standard_normal_fill(bitgen_t *, ptrdiff_t, double *);
 /* Python checks these before passing raw pointers across the ctypes boundary. */
-int diodesim_abi_version(void) {return 6;}
+int diodesim_abi_version(void) {return 7;}
 const char *diodesim_numpy_version(void) {return DIODESIM_NUMPY_VERSION;}
 extern const char fftw_version[];
 const char *diodesim_fftw_version(void) {return fftw_version;}
@@ -77,9 +77,9 @@ typedef int (*callback)(int event);
  * arms[0]/rng[0] are left-arm / plus-noise; arms[1]/rng[1] are right / minus.
  */
 typedef struct {
-    int nx,nz,nt,threads,substeps,capture_bins,near_stride,near_slots; int64_t step;
+    int nx,nz,nt,threads,substeps,capture_bins,near_stride,near_slots,geometry; int64_t step;
     double dt,dz,noise,extract,dx;
-    void *a[35]; Arm arms[2]; bitgen_t *rng[2]; callback call;
+    void *a[37]; Arm arms[2]; bitgen_t *rng[2]; callback call;
 } State;
 /* Persistent arrays passed through State.a (all contiguous, double precision).
  * Diode arrays are [nz][nx], flattened as i = z*nx + x; x varies fastest.
@@ -93,8 +93,8 @@ typedef struct {
  *  8 mom, 9 ms    completed/current moment sums [7][6], used for lateral M^2.
  * 10 stripe       electrical stripe mask [nx]; 11 edge: edge damping [nx].
  * 12 dif          diode diffraction multiplier in lateral k-space [nx].
- * 13 kx           lateral angular spatial frequencies [nx], in 1/meters.
- * 14 x            lateral coordinates [nx], in meters.
+ * 13 kx           lateral angular spatial frequencies [8][nx], in 1/meters.
+ * 14 x            lateral coordinates [8][nx], in meters.
  * 15 r0           1/carrier recovery time [nz][nx], in 1/ps.
  * 16 sat          saturation scale [nz][nx], intensity*ps in normalized units.
  * 17 d0           pump/recovery source term [nz][nx], in 1/ps.
@@ -108,6 +108,11 @@ typedef struct {
  * 28 / 29         plus/minus delay rings [K][nz][nx] for K>1 (empty for K=1).
  *                 At absolute step q, slot q%K contains plane fields from q-K.
  *                 p/m hold the latest plane fields, used for carrier saturation.
+ * 30 / 31         strongest-event candidate scores / absolute steps.
+ * 32 / 33         captured intensity/carrier maps / longitudinal score scratch.
+ * 34              recent facet trace ring for near-diode reconstruction.
+ * 35 / 36         complex one-way left/right mirror operators [nx][nx].
+ *                 Returning full ABCD maps are applied in arm-cache refills.
  */
 /* Squared envelope magnitude, not calibrated optical watts. */
 static double power(double complex z) {return creal(z)*creal(z)+cimag(z)*cimag(z);}
@@ -332,8 +337,9 @@ int diodesim_advance(State *s,int64_t steps) {
             memcpy(dest+2*n,pop,n*sizeof(double));
         }
         /* 7a. Construct diagnostic fields; these do not feed back into the
-         * propagation. Mirror fields are symmetric half-B/half-C arm PROXIES,
-         * not a calibrated optical prescription. In bypass they equal lo/ro.
+         * propagation. Linked geometry uses full one-way mirror operators;
+         * legacy runs use symmetric half-B/half-C proxies. In bypass they
+         * equal lo/ro. Mirror windows follow the outgoing facet samples.
          * The output far field is fftshift(FFT(output))/sqrt(nx), with energy-
          * preserving normalization. These diagnostic FFTs remain in bypass.
          */
@@ -344,7 +350,15 @@ int diodesim_advance(State *s,int64_t steps) {
             deriv[j]=spec[j]*lb[j]; deriv[nx+j]=spec[nx+j]*rb[j];
             small[j]=spec[7*nx+(j+(nx+1)/2)%nx]/sqrt(nx);
         }
-        if(s->arms[0].bypass) {
+        if(s->geometry) {
+            /* Full one-way complex-field maps, on independently scaled mirror grids. */
+            double complex *ml=s->a[35],*mr=s->a[36];
+            for(int j=0;j<nx;j++) {
+                double complex al=0,ar=0;
+                for(int k=0;k<nx;k++) {al+=ml[j*nx+k]*lo[k];ar+=mr[j*nx+k]*ro[k];}
+                fields[j]=al;fields[nx+j]=ar;
+            }
+        } else if(s->arms[0].bypass) {
             memcpy(fields,lo,nx*sizeof(*lo)); memcpy(fields+nx,ro,nx*sizeof(*ro));
         } else {
             memset(deriv+2*nx,0,6*nx*sizeof(*deriv)); fftw_execute(sb);
@@ -367,7 +381,7 @@ int diodesim_advance(State *s,int64_t steps) {
          * all eight channels get intensity profiles.
          */
         memcpy(spec,fields,8*nx*sizeof(*spec));fftw_execute(sf);
-        for(int i=0;i<8*nx;i++) deriv[i]=spec[i]*kx[i%nx];
+        for(int i=0;i<8*nx;i++) deriv[i]=spec[i]*kx[i];
         fftw_execute(sb);
         /* 7c. Record this time slice at its absolute-step ring position.
          * outpower is sum_x |E|^2; Python includes dx and dt for energy units.
@@ -382,8 +396,8 @@ int diodesim_advance(State *s,int64_t steps) {
         for(int i=0;i<8*nx;i++) {
             int ch=i/nx,j=i%nx;double ii=power(fields[i]);sums[i]+=ii;
             if(ch<7) {double complex ke=deriv[i]/nx;double ek=creal(conj(fields[i])*ke);
-                double *mm=ms+6*ch; mm[0]+=ii;mm[1]+=ii*x[j];mm[2]+=ii*x[j]*x[j];
-                mm[3]+=ek;mm[4]+=power(ke);mm[5]+=ek*x[j];}
+                double *mm=ms+6*ch; mm[0]+=ii;mm[1]+=ii*x[i];mm[2]+=ii*x[i]*x[i];
+                mm[3]+=ek;mm[4]+=power(ke);mm[5]+=ek*x[i];}
         }
         /* 8. Commit the completed time step. At each cavity round-trip boundary,
          * publish averaged profiles and summed moments, clear the accumulators,

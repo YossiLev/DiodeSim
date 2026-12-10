@@ -56,7 +56,7 @@ optical-midpoint control uses Dright−Dleft = 4[s(z)−S/2]/c. It holds total d
 It does **not** force pulses to exist, enforce their separation, or fix their actual
 collision location. All those remain outcomes.
 
-Spatial arm propagation is a restricted free B transform followed by a C quadratic
+For legacy configurations without `optics_geometry`, spatial arm propagation is a restricted free B transform followed by a C quadratic
 phase. Its ray matrix is [[1,B],[C,1+BC]], not an arbitrary user-supplied ABCD matrix.
 The return operation includes assumed 99.5% mirror power reflection. The right arm
 returns √(1−output_fraction) of the pre-extraction field and records
@@ -165,7 +165,7 @@ Relevant model hierarchy references from the physics discussion:
 
 ## Native CPU execution
 
-The optional `c-fftw-cpu-6` engine executes the same discrete model and time grid
+The optional `c-fftw-cpu-7` engine executes the same discrete model and time grid
 in C, using up to six OpenMP threads by default for large grids (bounded by the
 reported CPU count). FFTW3 handles transverse transforms; NumPy still refills the
 delayed arm's overlap-save caches.
@@ -206,8 +206,8 @@ updates remain enabled. This is an intentional timing experiment, not a complete
 physical free-space propagation model. Bypassing the filter also removes the
 prototype's lumped optical bandwidth constraint and can change pulse formation.
 
-Both numerical backends implement this mode. The C interface is ABI 6, backend
-`c-fftw-cpu-6`; rebuild the library after updating. The configuration is saved in
+Both numerical backends implement this mode. The C interface is ABI 7, backend
+`c-fftw-cpu-7`; rebuild the library after updating. The configuration is saved in
 checkpoints; old configurations without the field default to full arms. There is
 no conversion of an existing populated full-arm history into a delay-only run:
 choose the mode before Start new run. Mirror profiles use unchanged outgoing
@@ -349,14 +349,14 @@ without altering the solver equation version. New files have 27 archive entries,
 including the facet history and completed exterior maps. Previous formats remain
 readable. Old checkpoints start collecting upon continuation;
 a restore partway through an RT waits for the next wholly observed RT before
-publishing moments. Native ABI is 6. Rebuild and restart before using this version.
+publishing moments. Native ABI is 7. Rebuild and restart before using this version.
 
 
 ### Independent Gaussian optical geometry bench (2026-12-06)
 
 The Optics test bed is client-only and uses `optics-model.js` (pure math) plus
-`optics.js` (UI/SVG). It does not change the diode solver, B/C arm approximation,
-exterior reconstruction, checkpoints, C code or simulated optical fields. Slow
+`optics.js` (UI/SVG). Editing the test bed does not change a running solver. The explicit staging workflow
+added on 2026-12-09 connects its geometry to new simulations (see below). Slow
 and fast are spatial axes of one astigmatic beam, not orthogonal polarization
 states. Each axis and arm launches an independent M²=1 Gaussian waist at its
 facet. The guided region inside the chip is shaded and untraced.
@@ -435,5 +435,74 @@ the position is not clipped to a facet. Pink dotted lines mark predicted meeting
 in both axis views, subject to the chosen longitudinal viewport.
 
 Version-1 optics files without timing parameters receive ng=3.5 and f=0.5 without
-resetting their lens/mirror settings. This is entirely browser-side; main solver
-configuration, arm delay rings, C ABI and simulation timing are unchanged.
+resetting their lens/mirror settings. These optics-file defaults are browser-side; explicit staging is required to use
+the geometry in a new simulation.
+
+
+### Geometry-derived arm propagation (2026-12-09)
+
+The optional configuration `optics_geometry` contains version 1, left/right
+`mirror_mm`, and two lens slots per arm (`type`, powered `axis`, `position_mm`,
+`focal_mm`). Positions are outward from each facet. Backend validation accepts the
+prescription, rather than client-computed matrices. `arm_optics.py` composes the
+slow-axis matrices independently in SI: free P(d), thin L(f), reversed lens order
+on the return leg, flat mirror identity in the unfolded coordinate convention.
+
+For geometry-linked runs:
+
+- Arm air return delay: `tau_side = 2 mirror_mm / c`, rounded independently to dt.
+- Full discrete period: `(left_steps + right_steps + 2 nz K) dt`; ng controls chip
+  group delay and effective_index still controls diffraction inside the chip.
+- Ideal frequency: `1 / [2(d_left + d_right + ng L)/c]`; the entered legacy
+  frequency and collision location no longer control timing.
+- Reported nominal collision is the half-period optical midpoint, measured from
+  the left facet in the solver. It does not enforce pulse count or separation.
+
+`ABCDOperator` applies a linear map to arbitrary complex samples. For nonzero A,
+use the exact paraxial decomposition into propagation over B/A, coordinate scaling
+by A, and quadratic phase `exp(i k C x² / (2A))`, including `1/sqrt(A)` amplitude.
+Zero-padded angular-spectrum propagation is evaluated directly at the scaled
+coordinates to construct a fixed dense operator. Padding covers the represented
+angular spectrum; it is bounded to avoid excessive allocations. A near-zero A or
+well-sampled large-B map uses Collins quadrature instead:
+
+`Uout(x) = dx / sqrt(i lambda B) sum_xi Uin(xi)
+ exp[i pi (A xi² - 2 xi x + D x²)/(lambda B)]`.
+
+This is a sampled linear canonical transform, not Gaussian-q replacement. Temporal
+filtering commutes with these time-independent spatial maps and remains in the
+block arm cache. No per-pulse or per-sample power renormalization is applied.
+Projection onto a finite facet grid and represented bandwidth can lose power;
+this includes numerical truncation and must be distinguished from physical soft
+filtering by window/Nx convergence. Scaling includes an anti-alias bandwidth
+limit. Quadratic output phase sampling is checked and warnings are exposed.
+
+Each mirror uses its one-way operator on an independent wider uniform x grid
+estimated from the input position and represented-angle ranges. Intensity profiles
+and second moments use that channel's x and kx; the array length remains Nx.
+The window is the outgoing-facet samples for the reported round trip projected
+onto the mirror, not a separately retarded mirror record. No placement of a
+fraction of the lumped temporal filter before the mirror is invented. All lenses
+are ideal, infinite-aperture, achromatic thin lenses. Grating angular dispersion,
+lens glass/coating group delay, and exact coupler-plane propagation are absent.
+
+`temporal_filter_enabled=false` bypasses only the left temporal GDD/bandwidth
+filter. `arm_mode=delay_only` retains geometry-derived delays but bypasses all arm
+spatial/temporal operators and mirror loss as before. Slow-axis-only integration
+was confirmed by the user; fast-axis source/geometry and assumed pulse spacing
+stay in the workbench. Noise initialization and spontaneous pulse count stay free.
+
+New-run staging copies wavelength, group index, total chip length (preserving the
+current gain/absorber ratio), and horizontal stripe width. Geometry persists in
+configuration exports and checkpoints. Deterministic operators are reconstructed
+on load; no new checkpoint arrays/schema are required. Old files lacking geometry
+and temporal-filter flags use legacy timing/maps and the prior enabled filter.
+ABI 7 adds independent channel coordinates and mirror operators. Near-diode air
+reconstruction stops before the first active lens instead of falsely extending
+free propagation through it. Collision-position sweeps reject linked geometry
+because that old input no longer changes the physical delays.
+
+Verification covers JS/Python matrix agreement, complex Gaussian amplitude/phase
+and width, linearity, imaging parity, Fourier-plane maps, measured impulse transit
+time, C/Python trajectories, checkpoint continuation, and browser staging/new-run
+behavior. Finite-grid convergence and experimental calibration remain essential.

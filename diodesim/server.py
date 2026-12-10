@@ -25,6 +25,8 @@ def sweep_plan(payload):
         raise ValueError("Sweep must be an object")
     config = Configuration.from_dict(payload.get("config", {}))
     name = payload.get("parameter")
+    if config.optics_geometry is not None and name == "collision_mm":
+        raise ValueError("Collision position is derived from mirror geometry; edit mirror distances instead of sweeping collision_mm")
     if name not in SWEEP_PARAMETERS:
         raise ValueError("Unsupported sweep parameter")
     start, stop, step = (payload.get(k) for k in ("start", "stop", "step"))

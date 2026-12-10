@@ -17,10 +17,10 @@ class Arm(ct.Structure):
 
 class State(ct.Structure):
     _fields_ = [(name, ct.c_int) for name in ("nx", "nz", "nt", "threads", "substeps", "capture_bins",
-                                            "near_stride", "near_slots")] + [
+                                            "near_stride", "near_slots", "geometry")] + [
         ("step", ct.c_int64)] + [(name, ct.c_double) for name in
         ("dt", "dz", "noise", "extract", "dx")] + [
-        ("a", ct.c_void_p * 35), ("arms", Arm * 2), ("rng", ct.c_void_p * 2), ("call", CALLBACK)]
+        ("a", ct.c_void_p * 37), ("arms", Arm * 2), ("rng", ct.c_void_p * 2), ("call", CALLBACK)]
 
 
 def load_library():
@@ -41,7 +41,7 @@ def load_library():
         abi = None
     if abi is not None:
         abi.restype = ct.c_int
-    if abi is None or abi() != 6:
+    if abi is None or abi() != 7:
         if mode == "c":
             raise RuntimeError("C engine interface differs; rebuild with this Python interpreter")
         return None
@@ -74,22 +74,24 @@ def advance(solver, steps, progress=None):
         grid(np.where(gain, -.3*c.gain_coefficient_mm, -c.absorption_coefficient_mm*bias)*solver.stripe
              - c.internal_loss_mm-(1-solver.stripe)*3)]
     x = solver.x_um*1e-6
-    phase = lambda value: (np.ones(c.nx, dtype=complex) if c.arm_mode == "delay_only"
+    phase = lambda value: (np.ones(c.nx, dtype=complex) if c.arm_mode == "delay_only" or c.optics_geometry is not None
                            else np.exp(.5j*solver.kvac*value*x*x))
     arrays = [getattr(solver, name) for name in ("plus", "minus", "carriers", "output",
         "output_power", "profiles", "profile_sums", "last_fields", "moments", "moment_sums")]
-    arrays += [solver.stripe, solver.edge, solver.diffract, solver.kx, x] + constants + [
+    arrays += [solver.stripe, solver.edge, solver.diffract, solver.channel_kx, solver.channel_x] + constants + [
         phase(c.left_c_inv_m), phase(c.right_c_inv_m),
         solver.arm_transfer(c.left_b_m/2), solver.arm_transfer(c.right_b_m/2),
         phase(c.left_c_inv_m/2), phase(c.right_c_inv_m/2),
         solver.plus_history, solver.minus_history, solver.capture_scores, solver.capture_steps,
-        solver.capture_maps, np.zeros(c.nz), solver.near_trace]
+        solver.capture_maps, np.zeros(c.nz), solver.near_trace,
+        solver.mirror_operators["left"].operator if solver.mirror_operators else np.zeros((c.nx,c.nx),complex),
+        solver.mirror_operators["right"].operator if solver.mirror_operators else np.zeros((c.nx,c.nx),complex)]
     if any(not a.flags.c_contiguous for a in arrays):
         raise ValueError("Native arrays must be contiguous")
     threads = int(os.environ.get("DIODESIM_THREADS", str(min(6, os.cpu_count() or 1))))
     if not 1 <= threads <= 32:
         raise ValueError("DIODESIM_THREADS must be from 1 to 32")
-    state = State(capture_bins=len(solver.capture_scores), substeps=c.temporal_substeps, threads=threads, nx=c.nx, nz=c.nz, nt=c.roundtrip_steps, step=solver.step_number,
+    state = State(geometry=int(bool(solver.mirror_operators)), capture_bins=len(solver.capture_scores), substeps=c.temporal_substeps, threads=threads, nx=c.nx, nz=c.nz, nt=c.roundtrip_steps, step=solver.step_number,
                   near_stride=solver.near_stride, near_slots=len(solver.near_trace),
                   dt=c.dt_ps, dz=c.length_mm/c.nz, noise=c.noise_amplitude,
                   extract=c.output_fraction, dx=c.window_width_um/c.nx)

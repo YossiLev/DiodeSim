@@ -1,4 +1,4 @@
-/* Independent browser workbench: no solver state, API calls or simulation commands. */
+/* Browser geometry workbench; explicit staging changes only the new-run draft. */
 (function() {
   "use strict";
   const M=globalThis.DiodeOptics, $=id=>document.getElementById(id), key="diodesim.optics.v1";
@@ -182,6 +182,12 @@
   $("optics-aspect").onchange=()=>{config.aspect=$("optics-aspect").value;update();};
   $("optics-viewport").onchange=()=>{config.view=$("optics-viewport").value;update();};
   $("optics-near").oninput=()=>{config.nearMm=Number($("optics-near").value);update();};
+  $("optics-apply").onclick=async()=>{
+    const button=$("optics-apply");button.disabled=true;
+    try {M.validate(config);await globalThis.applyOpticsToSimulationDraft(structuredClone(config),$("optics-keep-temporal").checked);}
+    catch(error){$("optics-error").hidden=false;$("optics-error").textContent="Could not stage geometry: "+error.message;}
+    finally{button.disabled=false;}
+  };
   $("optics-reset").onclick=()=>{config=M.defaults();build();update();};
   $("optics-copy-left").onclick=()=>{config.right=structuredClone(config.left);build();update();};
   $("optics-save").onclick=()=>{

@@ -39,7 +39,7 @@ def _facet_samples(solver, arm, channel, indices, returning):
     if returning and future.any():
         c = solver.config
         left = channel == 0
-        curvature = c.left_c_inv_m if left else c.right_c_inv_m
+        curvature = 0.0 if c.optics_geometry is not None else (c.left_c_inv_m if left else c.right_c_inv_m)
         scale = 1.0 if left else 1-c.output_fraction
         phase = 1.0
         if not arm.delay_only:
@@ -66,6 +66,10 @@ def reconstruct(solver, step):
     for side, arm in enumerate((solver.left, solver.right)):
         # A short arm can end within the requested display extent.
         in_arm = travel <= c.delay_steps[side]/2
+        if c.optics_geometry is not None:
+            lenses = [l["position_mm"] for l in c.optics_geometry[("left", "right")[side]]["lenses"] if l["type"] != "none"]
+            if lenses:
+                in_arm &= distances < min(lenses)
         for returning in (False, True):
             sign = -1 if returning else 1
             # Sample j sends the old section field (at j*dt) toward the

@@ -13,6 +13,7 @@ import numpy as np
 
 from .config import Configuration, RF_RECORD_WINDOWS, rf_sampling
 from . import native_backend, captures, nearfield
+from .arm_optics import ABCDOperator, matrices, mirror_grid
 
 SOLVER_VERSION = "traveling-wave-normalized-4"
 CHANNELS = ["left_mirror", "right_mirror", "left_in", "left_out", "right_in",
@@ -68,7 +69,7 @@ def m2_from_moments(moments):
 
 
 class DelayArm:
-    def __init__(self, delay, nx, transfer, kernel=None, *, delay_only=False):
+    def __init__(self, delay, nx, transfer, kernel=None, *, delay_only=False, spatial=None):
         self.delay_only = delay_only
         self.kernel = np.array([1.0], dtype=complex) if delay_only or kernel is None else kernel
         self.history = np.zeros((len(self.kernel), nx), dtype=complex)
@@ -77,6 +78,7 @@ class DelayArm:
         self.index = 0
         self.hindex = 0
         self.transfer = transfer
+        self.spatial = spatial
         # Look ahead only into already stored, causally available delayed data.
         # No new input can reach the return plane within this block.
         self.block_size = min(1024, len(self.buffer))
@@ -97,6 +99,8 @@ class DelayArm:
         else:
             valid = future*self.kernel[0]
         # The fixed transverse linear transform commutes with temporal filtering.
+        if self.spatial is not None:
+            return self.spatial.apply(valid)
         return np.fft.ifft(np.fft.fft(valid, axis=1)*self.transfer, axis=1)
 
     def _refill(self):
@@ -144,7 +148,7 @@ class TravelingWaveSolver:
         self.environment = {"numpy": np.__version__, "python": platform.python_version(),
                             "backend": "numpy-cpu", "precision": "complex128/float64"}
         if self._native is not None:
-            self.environment["backend"] = "c-fftw-cpu-6"
+            self.environment["backend"] = "c-fftw-cpu-7"
             self.environment["fftw"] = self._native.diodesim_fftw_version().decode()
         self.replay_warning = None
         c = config
@@ -182,7 +186,7 @@ class TravelingWaveSolver:
                                / (2*self.kvac*c.effective_index))
         left_steps, right_steps = c.delay_steps
         bypass = c.arm_mode == "delay_only"
-        if bypass:
+        if bypass or not c.temporal_filter_enabled:
             kernel = None
         else:
             omega = 2*np.pi*np.fft.fftfreq(c.filter_taps, d=c.dt_ps)
@@ -191,9 +195,27 @@ class TravelingWaveSolver:
             kernel = np.fft.fftshift(np.fft.ifft(response))
         # Material planes lie at section centers. The extra K-1 samples in
         # each arm represent the two half-section transits at that chip facet.
+        self.arm_maps = {}
+        self.arm_operators = {}
+        self.mirror_operators = {}
+        self.channel_x = np.tile(self.x_um*1e-6, (8, 1))
+        self.spatial_warnings = []
+        if c.optics_geometry is not None and not bypass:
+            for side in ("left", "right"):
+                one, full = matrices(c.optics_geometry, side)
+                xm = mirror_grid(one, self.x_um*1e-6, wavelength_m)
+                self.arm_maps[side] = {"one_way": one.tolist(), "roundtrip": full.tolist()}
+                self.arm_operators[side] = ABCDOperator(full, self.x_um*1e-6, self.x_um*1e-6, wavelength_m)
+                self.mirror_operators[side] = ABCDOperator(one, self.x_um*1e-6, xm, wavelength_m)
+                self.channel_x[0 if side == "left" else 1] = xm
+                if self.arm_operators[side].output_phase_step > np.pi:
+                    self.spatial_warnings.append(side+": ABCD wavefront phase is undersampled near the lateral window edge; refine nx and check convergence")
+                if self.mirror_operators[side].output_phase_step > np.pi:
+                    self.spatial_warnings.append(side+": mirror wavefront phase is undersampled near its lateral window edge; refine nx before interpreting mirror M²")
+        self.channel_kx = np.array([2*np.pi*np.fft.fftfreq(c.nx, d=x[1]-x[0]) for x in self.channel_x])
         entry_delay = c.temporal_substeps-1
-        self.left = DelayArm(left_steps+entry_delay, c.nx, self.arm_transfer(c.left_b_m), kernel, delay_only=bypass)
-        self.right = DelayArm(right_steps+entry_delay, c.nx, self.arm_transfer(c.right_b_m), delay_only=bypass)
+        self.left = DelayArm(left_steps+entry_delay, c.nx, self.arm_transfer(c.left_b_m), kernel, delay_only=bypass, spatial=self.arm_operators.get("left"))
+        self.right = DelayArm(right_steps+entry_delay, c.nx, self.arm_transfer(c.right_b_m), delay_only=bypass, spatial=self.arm_operators.get("right"))
         self.step_number = 0
         self.output = np.zeros((c.roundtrip_steps, c.nx), dtype=complex)
         self.profiles = np.zeros((len(CHANNELS), c.nx))
@@ -317,7 +339,7 @@ class TravelingWaveSolver:
             left_in = self.left.step(left_out)
             right_before_coupler = self.right.step(right_out)
             # C phase is separate from the B transfer inside each delay arm.
-            if c.arm_mode == "full":
+            if c.arm_mode == "full" and c.optics_geometry is None:
                 left_in *= np.exp(.5j*self.kvac*c.left_c_inv_m*(self.x_um*1e-6)**2)
                 right_before_coupler *= np.exp(.5j*self.kvac*c.right_c_inv_m*(self.x_um*1e-6)**2)
             reflectivity = .995 if c.arm_mode == "full" else 1.0
@@ -361,17 +383,17 @@ class TravelingWaveSolver:
             captures.sample(self)
             self.output[self.step_number % len(self.output)] = output
             self.output_power[self.step_number % len(self.output)] = np.sum(np.abs(output)**2)
-            # Mirror channels are explicitly symmetric-arm midpoint proxies.
-            lm = self.arm_field(left_out, c.left_b_m/2, c.left_c_inv_m/2)
-            rm = self.arm_field(right_out, c.right_b_m/2, c.right_c_inv_m/2)
+            # Geometry-linked runs use full one-way maps; legacy runs use midpoint proxies.
+            lm = self.mirror_operators["left"].apply(left_out) if self.mirror_operators else self.arm_field(left_out, c.left_b_m/2, c.left_c_inv_m/2)
+            rm = self.mirror_operators["right"].apply(right_out) if self.mirror_operators else self.arm_field(right_out, c.right_b_m/2, c.right_c_inv_m/2)
             far = np.fft.fftshift(np.fft.fft(output, norm="ortho"))
             self.last_fields[:] = [lm, rm, left_in, left_out, right_in, right_out, output, far]
             nearfield.record(self)
             self.profile_sums += np.abs(self.last_fields)**2
             ef = self.last_fields[:7]
-            k_ef = np.fft.ifft(np.fft.fft(ef, axis=1)*self.kx, axis=1)
+            k_ef = np.fft.ifft(np.fft.fft(ef, axis=1)*self.channel_kx[:7], axis=1)
             ii = np.abs(ef)**2
-            xx = self.x_um*1e-6
+            xx = self.channel_x[:7]
             ek = np.real(ef.conj()*k_ef)
             self.moment_sums += np.column_stack((ii.sum(axis=1), (ii*xx).sum(axis=1),
                 (ii*xx**2).sum(axis=1), ek.sum(axis=1), (np.abs(k_ef)**2).sum(axis=1),
@@ -441,7 +463,7 @@ class TravelingWaveSolver:
         channels = {}
         for i, name in enumerate(CHANNELS):
             spatial = self.profiles[i] if self.step_number >= len(power) else self.profile_sums[i]/max(1, self.step_number)
-            axis = self.x_um
+            axis = self.channel_x[i]*1e6
             unit = "μm"
             if name == "output_far":
                 axis = np.fft.fftshift(self.kx)/self.kvac*1000
@@ -458,6 +480,8 @@ class TravelingWaveSolver:
         return {
             "config": c.to_dict(), "derived": c.derived(), "solver": SOLVER_VERSION,
             "environment": self.environment, "replay_warning": self.replay_warning,
+            "optical_arm_maps_si": self.arm_maps, "spatial_warnings": self.spatial_warnings,
+            "mirror_profile_reference": "outgoing facet samples transformed to mirror; time window referenced to facet, no half-arm temporal filter assumption" if self.mirror_operators else "legacy midpoint proxy",
             "step": self.step_number, "roundtrip": self.step_number//len(power),
             "fractional_roundtrip": self.step_number/len(power),
             "time_ns": self.step_number*c.dt_ps/1000,

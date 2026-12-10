@@ -1,6 +1,6 @@
 # DiodeSim — project and physics handoff
 
-Last updated: 2026-12-06 (Asia/Jerusalem).
+Last updated: 2026-12-09 (Asia/Jerusalem).
 
 ## Purpose and current stage
 
@@ -1146,3 +1146,94 @@ Next: user sets their pulse-spacing assumption and calibrated group index; inspe
 ABCD/delays with measured geometry before discussing application to the simulation.
 Actual pulse formation, coherent collisions and group-delay calibration remain
 separate scientific work.
+
+
+## Apply optical geometry to the simulation — 2026-12-09
+
+User authorized using Optics test-bed arm distances for delays, full facet-return
+ABCD for field propagation, and one-way ABCD for mirror profiles. Confirmed:
+**integrate the slow axis only**, leaving fast-axis geometry in the test bed.
+This entry supersedes earlier statements that optics results are never applied.
+
+Completed implementation:
+
+- Optics tab has **Stage geometry for new simulation**, which validates/stages
+  a draft and opens Setup. **Start new run** applies it; ordinary bench edits,
+  staging, or Continue do not change an existing run. The user's tuned optics
+  live in their browser; no attempt was made to replace/read that stored geometry.
+- Staging copies mirror/lens prescription, wavelength, group index, total chip
+  length (preserving the existing gain/absorber ratio), and slow-axis physical
+  stripe width. Computational width is enlarged if needed to cover the stripe.
+  It selects full arm optics. Source waist/divergence, fast-axis fields and assumed
+  pulse spacing are not imposed on the noise-started simulation.
+- Config adds optional `optics_geometry` (version1 canonical nested prescription)
+  and independent bool `temporal_filter_enabled`. Backend validates prescriptions
+  and recomputes matrices in SI; client table values remain mm based.
+- Each arm gets `round(2*mirror_mm/c/dt)` air delay independently. Full discrete
+  round trip adds two chip transits (`2*nz*temporal_substeps`). Derived frequency
+  and nominal equal-spacing collision midpoint replace the old controlling
+  frequency/collision values; UI disables those and legacy B/C inputs when linked.
+  Actual pulses and collisions remain free outcomes. Group-delay rounding errors
+  and ideal period are exposed in derived data. Ideal lens glass delay is zero.
+- New `arm_optics.py` builds one-way/full matrices and precomputes general complex
+  field operators: padded angular-spectrum/scaling/chirp decomposition, or Collins
+  quadrature near a Fourier plane/when well sampled. This acts on arbitrary sampled
+  fields, not a Gaussian fit, and never renormalizes lost power. See MODEL.md for
+  signs, units, bandwidth/window limitations. Arm filters apply these maps in the
+  existing block cache; old separate C phase is disabled to avoid double action.
+- Mirror fields use the full one-way map and a distinct wider Nx-point x grid
+  estimated from input spatial/angular extent. Native and Python profile/moment
+  accumulation use per-channel x/kx. Mirror M² sampling warnings are exposed.
+  Mirror averages are projections of outgoing-facet samples during the reported
+  RT window, **not a separately retarded mirror-time record**. No arbitrary
+  half-arm temporal grating filter is assigned to that plane.
+- Default retains existing left temporal GDD/bandwidth filtering; a checkbox and
+  setup selector allow bypass while spatial maps stay active. A previous optional
+  async question about keep/bypass had no answer at implementation time; user can
+  select either. Delay-only mode still bypasses spatial/temporal optics and mirror
+  loss, but uses physical geometry timing when linked.
+- Near-diode clear-air diagnostic stops at the first active lens to avoid fictitious
+  free propagation through optics. Future return previews avoid duplicate C phase.
+- Checkpoints/config exports preserve geometry and filter flag. Operators rebuild
+  deterministically on load; schema3/solver version4 kept, no new archive arrays.
+  Old checkpoints lacking these fields retain legacy timing/B/C/filter behavior.
+  Saved-run comparisons now serialize nested geometry instead of [object Object].
+  Collision-coordinate sweeps reject linked geometry, since that input no longer
+  changes delay; mirror-distance sweeps are not yet offered.
+- Native ABI bumped **6 → 7**, engine `c-fftw-cpu-7`. Independent channel coordinates
+  and one-way mirror matrices added to state pointers. Native library rebuilt with
+  `.venv/bin/python -m diodesim.build_native`. User server not restarted or modified;
+  restart it and refresh the browser to load the update.
+
+Verification: new `tests/test_arm_optics.py` has 17 passing tests: JS/backend matrix
+agreement, mirror-controlled timing, complex Gaussian amplitude/phase/width and
+integrated power across Nx32/64/128, imaging parity/Fourier map, arbitrary-field
+linearity, C/Python trajectory agreement, exact impulse timing at K1/2/5, and both
+geometry and old-format checkpoint continuation. Existing Node optical-model and
+scalar-progress tests pass. Isolated Chrome passed complete simulation smoke test
+plus optics controls, responsive/large-text layouts, offline bench use, explicit
+staging with no current-state change, and a new geometry-linked run/mirror scales;
+no JS exceptions. Test servers/data/Chrome were isolated from user processes.
+Initial sandbox suite passed numerical tests but blocked socket fixtures; these
+HTTP tests passed when rerun with socket permission. Final full suite: **108 passed
+in 61.94 seconds**, with socket permission for isolated HTTP fixtures.
+README.md, MODEL.md and HOW_TO_RUN.md updated.
+
+Outstanding scientific/numerical issues and suggested next steps:
+
+- Enter measured optical prescription, verify true unfolded grating path lengths,
+  and calibrate group/phase index. The current on-axis air distances exclude glass,
+  coatings and grating group delays; ideal spherical/cylindrical lenses are infinite
+  aperture, achromatic and paraxial. Fast axis remains illustrative.
+- Converge Nx and computational window for returned field, loss, wavefront and M².
+  Finite-grid truncation/anti-alias projection must be separated from physical
+  soft filtering. Extreme maps may reject excessive required padding. Dense spatial
+  maps cost O(Nx²) per time sample; benchmark before large production runs.
+- Grating dispersion stays lumped on complete left-arm return, with no angular
+  dispersion or spatial–spectral coupling. Exact temporal camera records/coupler
+  plane need additional optical placement data.
+- Core semiconductor limitations remain: no coherent carrier grating, explicit
+  polarization dynamics or calibrated material bandwidth. This update addresses
+  external spatial propagation and timing, not those collision mechanisms.
+- Future conveniences: mirror-distance sweeps, load active geometry back into
+  bench controls, optional actual retarded mirror sampling, measured apertures.

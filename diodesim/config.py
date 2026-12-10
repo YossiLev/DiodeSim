@@ -2,6 +2,8 @@
 from dataclasses import asdict, dataclass, fields
 import math
 
+from .arm_optics import midpoint_mm, validate_geometry
+
 C_MM_PS = 0.299792458
 RF_RECORD_WINDOWS = 100
 
@@ -29,6 +31,8 @@ class Configuration:
     window_width_um: float = 450.0
     group_index: float = 3.5
     effective_index: float = 3.4
+    optics_geometry: dict | None = None
+    temporal_filter_enabled: bool = True
     fundamental_mhz: float = 215.0
     collision_mm: float = 4.75
     gain_current_a: float = 5.0
@@ -64,11 +68,13 @@ class Configuration:
 
     @property
     def roundtrip_steps(self):
+        if self.optics_geometry is not None:
+            return 2*self.nz*self.temporal_substeps+sum(self.delay_steps)
         return round((1e6 / self.fundamental_mhz) / self.dt_ps)
 
     @property
     def filter_taps(self):
-        if self.arm_mode == "delay_only":
+        if self.arm_mode == "delay_only" or not self.temporal_filter_enabled:
             return 1
         # Cover ±6 characteristic impulse widths; a fixed short FFT block would
         # wrap strongly dispersed pulses when the temporal grid is refined.
@@ -78,6 +84,8 @@ class Configuration:
 
     @property
     def delay_steps(self):
+        if self.optics_geometry is not None:
+            return tuple(round(2*self.optics_geometry[side]["mirror_mm"]/C_MM_PS/self.dt_ps) for side in ("left", "right"))
         # Collision at optical midpoint for equally spaced pulses. Outside the chip,
         # the extra geometrical distance is in air. Actual collisions are outcomes.
         z = self.collision_mm
@@ -91,7 +99,7 @@ class Configuration:
     @property
     def core_state_bytes(self):
         bins, group = rf_sampling(self.roundtrip_steps, self.dt_ps)
-        return (self.roundtrip_steps*self.nx*16*2
+        return (4*self.nx*self.nx*16 + self.roundtrip_steps*self.nx*16*2
                 + (capture_bins(self.roundtrip_steps, self.dt_ps)+3)*3*self.nz*self.nx*8
                 + bins*RF_RECORD_WINDOWS*8 + 3*(group-1)*8
                 + self.nz*self.nx*16*(8 + 2*(self.temporal_substeps if self.temporal_substeps > 1 else 0)))
@@ -115,8 +123,16 @@ class Configuration:
 
     def derived(self):
         left, right = self.delay_steps
+        if self.optics_geometry is None:
+            ideal_period = 1e6/self.fundamental_mhz
+        else:
+            one_way_optical_mm = sum(self.optics_geometry[s]["mirror_mm"] for s in ("left", "right")) + self.group_index*self.length_mm
+            ideal_period = 2*one_way_optical_mm/C_MM_PS
         _, near_slots = self.near_sampling
         return {
+            "arm_source": "optics" if self.optics_geometry is not None else "legacy",
+            "geometry_fundamental_mhz": 1e6/ideal_period,
+            "nominal_collision_mm": midpoint_mm(self.optics_geometry,self.length_mm,self.group_index) if self.optics_geometry is not None else self.collision_mm,
             "dt_ps": self.dt_ps,
             "temporal_substeps": self.temporal_substeps,
             "chip_delay_samples": self.nz*self.temporal_substeps,
@@ -126,6 +142,9 @@ class Configuration:
             "actual_fundamental_mhz": 1e6 / (self.roundtrip_steps * self.dt_ps),
             "left_delay_ps": left * self.dt_ps,
             "right_delay_ps": right * self.dt_ps,
+            "ideal_roundtrip_ps": ideal_period,
+            "left_delay_rounding_ps": left*self.dt_ps-2*self.optics_geometry["left"]["mirror_mm"]/C_MM_PS if self.optics_geometry else 0,
+            "right_delay_rounding_ps": right*self.dt_ps-2*self.optics_geometry["right"]["mirror_mm"]/C_MM_PS if self.optics_geometry else 0,
             "gain_cells": self.nz - round(self.nz * self.absorber_length_mm / self.length_mm),
             "absorber_cells": round(self.nz * self.absorber_length_mm / self.length_mm),
             "estimated_state_mb": (self.core_state_bytes + 32*self.nx*near_slots
@@ -145,9 +164,14 @@ class Configuration:
         allowed = {f.name for f in fields(cls)}
         if set(data) - allowed:
             raise ValueError("Unknown settings: " + ", ".join(sorted(set(data) - allowed)))
+        data = dict(data)
+        if "optics_geometry" in data:
+            data["optics_geometry"] = validate_geometry(data["optics_geometry"])
         cfg = cls(**data)
+        if not isinstance(cfg.temporal_filter_enabled, bool):
+            raise ValueError("temporal_filter_enabled must be boolean")
         for name, value in cfg.to_dict().items():
-            if name in ("orientation", "arm_mode"):
+            if name in ("orientation", "arm_mode", "optics_geometry", "temporal_filter_enabled"):
                 continue
             if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
                 raise ValueError(f"{name} must be a finite number")
@@ -184,7 +208,7 @@ class Configuration:
         if cfg.dt_ps > 100 or cfg.roundtrip_steps < 200 or cfg.roundtrip_steps > 200_000:
             raise ValueError("Requested grid/time sampling is outside this backend's limits")
         if min(cfg.delay_steps) < 100 or cfg.delay_steps[0] <= cfg.filter_taps//2:
-            raise ValueError("Collision coordinate leaves an arm too short for the temporal filter")
+            raise ValueError("An arm is too short for the temporal filter or minimum delay")
         if cfg.filter_taps > 8193:
             raise ValueError("Dispersion filter needs more than 8,193 taps; reduce GDD or bandwidth")
         if cfg.core_state_bytes > 600_000_000:

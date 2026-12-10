@@ -132,6 +132,24 @@ def main():
     Path("/tmp/diodesim-optics-browser.png").write_bytes(base64.b64decode(screenshot["data"]))
     call("Page.reload", {"ignoreCache":True})
     wait('typeof DiodeOpticsUI!=="undefined" && DiodeOpticsUI.getConfig().left.lenses[0].focalMm===9')
+    # Explicit staging updates only the draft; new run makes geometry authoritative.
+    initial = evaluate('JSON.stringify({step:state.snapshot.step,config:state.snapshot.config})')
+    evaluate('document.getElementById("optics-keep-temporal").checked=false;document.getElementById("optics-apply").click()')
+    wait('!!draft?.optics_geometry && location.hash==="#setup"')
+    assert evaluate('JSON.stringify({step:state.snapshot.step,config:state.snapshot.config})') == initial
+    assert evaluate('draft.optics_geometry.left.mirror_mm') == 350
+    assert evaluate('draft.optics_geometry.left.lenses[0].focal_mm') == 9
+    assert evaluate('draft.temporal_filter_enabled') is False
+    assert evaluate('document.getElementById("config-fundamental_mhz").disabled')
+    assert evaluate('document.getElementById("config-left_b_m").disabled')
+    evaluate('draft.nx=16;draft.nz=20;buildForm();document.getElementById("increment").value="1";document.getElementById("new-run").click()')
+    wait('state?.status==="paused" && state?.snapshot?.roundtrip===1 && !!state.snapshot.config.optics_geometry && !busy')
+    assert evaluate('state.snapshot.derived.arm_source') == "optics"
+    assert evaluate('state.snapshot.optical_arm_maps_si.left.one_way.length') == 2
+    assert evaluate('Math.max(...state.snapshot.channels.left_mirror.x)>Math.max(...state.snapshot.channels.left_out.x)')
+    assert evaluate('state.snapshot.config.temporal_filter_enabled') is False
+    evaluate('location.hash="optics"')
+    wait('!document.getElementById("optics").hidden')
     # Geometry works even if the simulation API is unavailable.
     call("Network.enable")
     call("Network.setBlockedURLs", {"urls":["*/api/*"]})

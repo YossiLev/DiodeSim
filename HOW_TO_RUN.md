@@ -116,3 +116,19 @@ systemd-inhibit --what=idle:sleep --why="DiodeSim running" \
   and memory pressure. [CPU activity](https://support.apple.com/guide/activity-monitor/view-cpu-activity-actmntr43452/mac) ·
   [Memory usage](https://support.apple.com/en-au/guide/activity-monitor/-actmntr1004/mac) ·
   [CPU temperature management](https://support.apple.com/en-us/102172)
+
+
+## Use the optical geometry in a simulation
+
+After updating, rebuild once with `.venv/bin/python -m diodesim.build_native`,
+restart the server, and refresh the browser. In **Optics test bed**, adjust each
+arm, then choose **Stage geometry for new simulation**. Review the copied chip
+parameters in Setup and click **Start new run**. Continue keeps the existing run.
+
+Mirror distances now set arm delays; the frequency is a derived reading. Full
+slow-axis ABCD maps propagate returning fields, and one-way maps produce the
+mirror profiles on their own lateral scales. The left temporal grating/filter has
+an independent enable switch. Keep **Full spatial optics** selected to use the maps;
+**delay-only** remains the bypass speed test. Fast-axis optics stay in the test bed.
+Save a configuration or checkpoint to preserve the geometry across computers;
+the test bed's separate working copy is stored only in that browser unless exported.
