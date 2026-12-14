@@ -100,7 +100,8 @@ class Configuration:
     def core_state_bytes(self):
         bins, group = rf_sampling(self.roundtrip_steps, self.dt_ps)
         return (4*self.nx*self.nx*16 + self.roundtrip_steps*self.nx*16*2
-                + (capture_bins(self.roundtrip_steps, self.dt_ps)+3)*3*self.nz*self.nx*8
+                + (capture_bins(self.roundtrip_steps, self.dt_ps)+3)*5*self.nz*self.nx*8
+                + 3*2*2*self.near_cells*self.nx*8
                 + bins*RF_RECORD_WINDOWS*8 + 3*(group-1)*8
                 + self.nz*self.nx*16*(8 + 2*(self.temporal_substeps if self.temporal_substeps > 1 else 0)))
 

@@ -148,7 +148,7 @@ class TravelingWaveSolver:
         self.environment = {"numpy": np.__version__, "python": platform.python_version(),
                             "backend": "numpy-cpu", "precision": "complex128/float64"}
         if self._native is not None:
-            self.environment["backend"] = "c-fftw-cpu-8"
+            self.environment["backend"] = "c-fftw-cpu-9"
             self.environment["fftw"] = self._native.diodesim_fftw_version().decode()
         self.replay_warning = None
         c = config
@@ -480,6 +480,7 @@ class TravelingWaveSolver:
         iz = np.arange(c.nz) if diagnostics else np.unique(np.linspace(0, c.nz-1, min(c.nz, 160), dtype=int))
         ix = np.arange(c.nx) if diagnostics else np.unique(np.linspace(0, c.nx-1, min(c.nx, 128), dtype=int))
         selection = np.ix_(iz, ix)
+        exterior = nearfield.reconstruct(self, self.step_number, complex_fields=True)
         return {
             "config": c.to_dict(), "derived": c.derived(), "solver": SOLVER_VERSION,
             "environment": self.environment, "replay_warning": self.replay_warning,
@@ -503,7 +504,9 @@ class TravelingWaveSolver:
             "preview": not diagnostics,
             "history": {"x": [p[0] for p in self.history], "y": [p[1] for p in self.history]},
             "diode_captures": captures.snapshot(self, selection, diagnostics),
-            "near_field": nearfield.payload(self, nearfield.reconstruct(self, self.step_number), ix, diagnostics),
+            "near_field": nearfield.payload(self, np.abs(exterior)**2, ix, diagnostics, fields=exterior),
+            "phases": {"plus": np.mod(np.angle(self.plus[selection]),2*np.pi).tolist(),
+                       "minus": np.mod(np.angle(self.minus[selection]),2*np.pi).tolist()},
             "maps": {"plus": (np.abs(self.plus[selection])**2).tolist(),
                      "minus": (np.abs(self.minus[selection])**2).tolist(), "carriers": self.carriers[selection].tolist()},
             "axes": {"x_um": self.x_um[ix].tolist(), "z_mm": self.z_mm[iz].tolist()},
@@ -518,6 +521,7 @@ class TravelingWaveSolver:
                     "step_number": self.step_number, "history": self.history, "rng": {}, "arms": {},
                     "rf_windows": self.rf_windows, "capture_events": self.capture_events,
                     "capture_roundtrip": self.capture_roundtrip, "capture_start_step": self.capture_start_step,
+                    "capture_phase_roundtrip": self.capture_phase_roundtrip, "capture_phase_start_step": self.capture_phase_start_step,
                     "near_start_step": self.near_start_step}
         for name in ["initial", "plus", "minus"]:
             metadata["rng"][name] = getattr(self, "rng_"+name).bit_generator.state
@@ -541,7 +545,7 @@ class TravelingWaveSolver:
         with zipfile.ZipFile(path) as archive:
             if sum(i.file_size for i in archive.infolist()) > 900_000_000:
                 raise ValueError("Checkpoint is too large")
-            if len(archive.infolist()) not in (14, 17, 19, 20, 21, 25, 27):
+            if len(archive.infolist()) not in (14, 17, 19, 20, 21, 25, 27, 28, 29, 30):
                 raise ValueError("Unexpected checkpoint structure")
         with np.load(path, allow_pickle=False) as data:
             meta = json.loads(str(data["metadata"]))

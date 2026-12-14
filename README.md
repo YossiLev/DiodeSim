@@ -136,7 +136,7 @@ instantaneous. At 21.11 seconds/RT, 1,000 RT extrapolates to about 5.9 hours;
 1,000 RT were not run. Arm bypass itself still makes little difference.
 
 Rebuild the C library and restart the server after updating. The new backend is
-`c-fftw-cpu-8` (ABI 8). The earlier pipelined-engine timings above used the
+`c-fftw-cpu-9` (ABI 9). The earlier pipelined-engine timings above used the
 reference single-sample section scheme; the optional section-delay algorithm below
 can reduce work further. Existing checkpoint states load with an environment
 warning. Same-version checkpoint continuation remains bitwise reproducible in the
@@ -412,7 +412,7 @@ and spatial–spectral grating coupling remain unmodeled. Lateral sampling warni
 flag wavefront resolution; refine the grid/window before trusting M² or loss.
 
 Rebuild the native backend with `.venv/bin/python -m diodesim.build_native`, restart
-the server, and refresh the browser after this update. The C interface is ABI 8.
+the server, and refresh the browser after this update. The C interface is ABI 9.
 
 
 ### On-demand diode pulse animation
@@ -449,5 +449,33 @@ The 8 GB recording budget and available disk space are checked before arming.
 Recordings are replaced by a new request, cleared by new-run/load/import, and
 removed on server shutdown. They are not included in saved checkpoints.
 
-This feature uses native ABI **8**. Rebuild with
+This feature uses native ABI **9**. Rebuild with
 `.venv/bin/python -m diodesim.build_native` and restart the server after updating.
+
+
+### Intensity and envelope phase maps
+
+In **Inside the diode**, the **Intensity only / Phase only / Both** radio controls
+apply to both beam directions. Both shows a separate intensity and phase image
+for each direction. The view also works during movie playback and includes the
+same surrounding air regions as the intensity snapshot.
+
+Phase is the wrapped argument of the complex slowly varying field envelope, in
+0–2π radians. The optical carrier oscillations are factored out; these images
+show the simulated envelope wavefront/chirp rather than submicron optical fringes.
+The cyclic legend has the same color at 0 and 2π, with a fixed reference across
+frames. There is no automatic phase subtraction or per-frame phase reset.
+
+Low-intensity phase fades toward white; zero intensity is white, while unavailable
+data stays gray. **Full phase color above … % of reference intensity** adjusts the
+fade threshold (default 10%). The reference is the shared intensity scale, including
+surrounding air and the existing fixed-scale option. View/fade preferences stay in
+the browser and do not affect simulation configuration or fields.
+
+Current-state phase is always available. New strongest-moment captures preserve
+complex fields, and new movies preserve phase at each stored frame. Old checkpoint
+captures containing only intensity cannot supply their past phase: choose Current
+state or continue through a complete round trip. Checkpoints now retain capture
+phase; the C interface is ABI 9. Rebuild, restart the server, and hard-refresh after
+updating. Phase display remains subject to the solver's spatial/temporal resolution
+and near-field reconstruction limits.

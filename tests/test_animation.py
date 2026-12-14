@@ -24,10 +24,12 @@ def test_replayed_windows_match_every_original_step_and_keep_live_state(monkeypa
         centers = [1, n//2, n]
         halo = int(np.floor(50/s.config.dt_ps))
         expected = {0:np.array([abs(s.plus)**2,abs(s.minus)**2,s.carriers],np.float32)}
+        phases = {0:np.angle([s.plus,s.minus])}
         while s.step_number < n:
             s.advance(min(64,n-s.step_number)) if not any(abs(s.step_number+1-x)<=halo+64 for x in centers) else s.advance(1)
             if any(abs(s.step_number-x)<=halo for x in centers):
                 expected[s.step_number] = np.array([abs(s.plus)**2, abs(s.minus)**2, s.carriers],np.float32)
+                phases[s.step_number] = np.angle([s.plus,s.minus])
         before = [s.plus.copy(),s.minus.copy(),s.carriers.copy(),s.output.copy()]
         rng = s.rng_plus.bit_generator.state
         movie.build([{"step":x,"total_intensity":1} for x in centers])
@@ -39,9 +41,15 @@ def test_replayed_windows_match_every_original_step_and_keep_live_state(monkeypa
             for i in range(clip["frames"]):
                 data = np.frombuffer(movie.frame(movie.id,rank,i),dtype="<f4")
                 actual = data[:3*20*16].reshape(3,20,16)
-                air = data[3*20*16:].reshape(2,40,16)
+                air = data[3*20*16:3*20*16+2*40*16].reshape(2,40,16)
                 np.testing.assert_allclose(air,nearfield.reconstruct(s,clip["start_step"]+i),rtol=2e-6,atol=1e-18,equal_nan=True)
                 np.testing.assert_allclose(actual,expected[clip["start_step"]+i],atol=1e-20,rtol=2e-6)
+                phase_offset=3*20*16+2*40*16
+                phase=data[phase_offset:phase_offset+2*20*16].reshape(2,20,16)
+                np.testing.assert_allclose(np.exp(1j*phase),np.exp(1j*phases[clip["start_step"]+i]),atol=6e-7)
+                air_phase=data[phase_offset+2*20*16:].reshape(2,40,16)
+                fields=nearfield.reconstruct(s,clip["start_step"]+i,complex_fields=True)
+                np.testing.assert_allclose(np.exp(1j*air_phase),np.exp(1j*np.angle(fields)),atol=6e-7,equal_nan=True)
         assert s.step_number == n
         assert s.rng_plus.bit_generator.state == rng
         for array, original in zip((s.plus,s.minus,s.carriers,s.output),before):
@@ -110,5 +118,5 @@ def test_air_matches_snapshot_with_incoming_preview_and_lens_mask(monkeypatch, a
             assert np.isnan(air).any()  # beyond the first lens stays unavailable
             assert np.isfinite(air).any()
         peak=movie.frame(movie.id,0,c["peak_frame"])
-        assert len(peak)==(3*s.config.nz+4*s.config.near_cells)*s.config.nx*4
+        assert len(peak)==(5*s.config.nz+8*s.config.near_cells)*s.config.nx*4
     finally:movie.close()

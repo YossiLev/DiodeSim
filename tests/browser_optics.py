@@ -133,6 +133,7 @@ def main():
     call("Page.reload", {"ignoreCache":True})
     wait('typeof DiodeOpticsUI!=="undefined" && DiodeOpticsUI.getConfig().left.lenses[0].focalMm===9')
     # Explicit staging updates only the draft; new run makes geometry authoritative.
+    wait('typeof state!=="undefined" && !!state?.snapshot && !!draft')
     initial = evaluate('JSON.stringify({step:state.snapshot.step,config:state.snapshot.config})')
     evaluate('document.getElementById("optics-keep-temporal").checked=false;document.getElementById("optics-apply").click()')
     wait('!!draft?.optics_geometry && location.hash==="#setup"')

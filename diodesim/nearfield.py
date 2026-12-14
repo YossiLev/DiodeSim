@@ -3,7 +3,8 @@ import numpy as np
 
 from .config import C_MM_PS
 
-ARRAYS = ("near_trace", "near_completed_maps")
+CORE_ARRAYS = ("near_trace", "near_completed_maps")
+ARRAYS = (*CORE_ARRAYS, "near_completed_fields")
 
 
 def initialize(solver):
@@ -11,6 +12,7 @@ def initialize(solver):
     solver.near_stride, slots = c.near_sampling
     solver.near_trace = np.zeros((slots, 4, c.nx), dtype=np.complex64)
     solver.near_completed_maps = np.full((3, 2, 2*c.near_cells, c.nx), np.nan)
+    solver.near_completed_fields = np.full((3, 2, 2*c.near_cells, c.nx), np.nan, dtype=np.complex64)
     solver.near_start_step = 0
 
 
@@ -53,11 +55,11 @@ def _facet_samples(solver, arm, channel, indices, returning):
     return fields
 
 
-def reconstruct(solver, step):
+def reconstruct(solver, step, *, complex_fields=False):
     """Rows are left air, then right air; channels are forward and backward."""
     c = solver.config
     distances = _distances(c)
-    result = np.full((2, 2*c.near_cells, c.nx), np.nan)
+    result = np.full((2, 2*c.near_cells, c.nx), np.nan, dtype=complex if complex_fields else float)
     if not step:
         return result
     travel = distances/(C_MM_PS*c.dt_ps)
@@ -91,8 +93,9 @@ def reconstruct(solver, step):
             field = a*(1-weight[:, None]) + b*weight[:, None]
             # Incoming fields are back-propagated from their later facet sample.
             diffraction = np.exp(-1j*sign*distances[in_arm, None]*1e-3*solver.kx**2/(2*solver.kvac))
-            intensity = np.full((c.near_cells, c.nx), np.nan)
-            intensity[in_arm] = np.abs(np.fft.ifft(np.fft.fft(field, axis=-1)*diffraction, axis=-1))**2
+            propagated = np.fft.ifft(np.fft.fft(field, axis=-1)*diffraction, axis=-1)
+            intensity = np.full((c.near_cells, c.nx), np.nan, dtype=complex if complex_fields else float)
+            intensity[in_arm] = propagated if complex_fields else np.abs(propagated)**2
             if side == 0:
                 result[int(not returning), :c.near_cells] = intensity[::-1]
             else:
@@ -100,7 +103,7 @@ def reconstruct(solver, step):
     return result
 
 
-def payload(solver, maps, ix, diagnostics):
+def payload(solver, maps, ix, diagnostics, *, fields=None):
     c = solver.config
     d = _distances(c)
     rows = np.arange(len(d)) if diagnostics else np.linspace(0, len(d)-1, min(len(d), 64), dtype=int)
@@ -111,16 +114,23 @@ def payload(solver, maps, ix, diagnostics):
     for name, values in zip(("plus", "minus"), maps):
         values = values[np.ix_(selected, ix)]
         result[name] = [row.tolist() if np.isfinite(row).all() else None for row in values]
+    if fields is not None:
+        result["phases"] = {}
+        for name, values in zip(("plus", "minus"), fields):
+            selected_fields = values[np.ix_(selected, ix)]
+            angles = np.mod(np.angle(selected_fields.astype(complex)), 2*np.pi)
+            result["phases"][name] = [angle.tolist() if np.isfinite(row).all() else None
+                                      for angle, row in zip(angles, selected_fields)]
     return result
 
 
 def restore(solver, data, metadata):
-    if not any(name in data for name in ARRAYS):
+    if not any(name in data for name in CORE_ARRAYS):
         solver.near_start_step = solver.step_number
         return
-    if not all(name in data for name in ARRAYS):
+    if not all(name in data for name in CORE_ARRAYS):
         raise ValueError("Incomplete near-facet field arrays")
-    for name in ARRAYS:
+    for name in CORE_ARRAYS:
         value, expected = data[name], getattr(solver, name)
         if value.shape != expected.shape or value.dtype != expected.dtype:
             raise ValueError("Invalid near-facet field array: " + name)
@@ -129,6 +139,11 @@ def restore(solver, data, metadata):
         if name == "near_completed_maps" and (np.isinf(value).any() or np.any(value < 0)):
             raise ValueError("Invalid near-facet intensity")
         setattr(solver, name, np.ascontiguousarray(value))
+    if "near_completed_fields" in data:
+        value = data["near_completed_fields"]
+        if value.shape != solver.near_completed_fields.shape or value.dtype != np.complex64 or np.isinf(value).any():
+            raise ValueError("Invalid near-facet complex fields")
+        solver.near_completed_fields = np.ascontiguousarray(value)
     start = metadata.get("near_start_step")
     if type(start) is not int or not 0 <= start <= solver.step_number:
         raise ValueError("Invalid near-facet recording start")

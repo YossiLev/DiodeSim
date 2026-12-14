@@ -1,0 +1,11 @@
+const assert=require("node:assert/strict");
+const P=require("../diodesim/web/phase.js");
+assert.deepEqual(P.color(0,1,1),P.color(2*Math.PI,1,1));
+assert.deepEqual(P.color(-Math.PI/2,1,1),P.color(3*Math.PI/2,1,1));
+assert.notDeepEqual(P.color(0,1,1),P.color(Math.PI,1,1));
+assert.deepEqual(P.color(Math.PI/3,0,1),[255,255,255]);
+const pale=P.color(Math.PI/3,.001,1),bright=P.color(Math.PI/3,1,1);
+assert(pale.reduce((s,x)=>s+x,0)>bright.reduce((s,x)=>s+x,0));
+assert.deepEqual(P.color(0,.1,1,.1),P.color(0,1,1,.1));
+assert.notDeepEqual(P.color(0,.01,1,.1),P.color(0,.01,1,.01));
+console.log("Phase colors PASS: cyclic wrap, negative angles, white at zero light, smooth intensity fade, adjustable threshold");

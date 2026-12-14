@@ -67,10 +67,24 @@ def main():
     assert evaluate('state.snapshot.roundtrip') == 1
     assert not evaluate('document.getElementById("movie-player").hidden')
     assert evaluate('document.querySelectorAll("#movie-clip option").length') >= 2
+    # View controls act on both directions and preserve the simulation state.
+    original_step=evaluate('state.snapshot.step')
+    evaluate('document.querySelector("input[name=beam-view][value=phase]").click()')
+    assert evaluate('document.getElementById("plus-intensity-card").hidden && document.getElementById("minus-intensity-card").hidden')
+    assert evaluate('!document.getElementById("plus-phase-card").hidden && !document.getElementById("minus-phase-card").hidden')
+    assert not evaluate('document.getElementById("phase-key").hidden')
+    evaluate('document.querySelector("input[name=beam-view][value=both]").click()')
+    assert evaluate('["plus","minus"].every(side=>!document.getElementById(side+"-phase-card").hidden&&!document.getElementById(side+"-intensity-card").hidden)')
+    edit("phase-fade",5)
+    assert evaluate('DiodePhase.threshold') == .05
+    assert evaluate('state.snapshot.step') == original_step
     peak=evaluate('state.recording.clips[0].peak_frame')
     edit("movie-time",peak)
     wait('!!DiodeMovie.frame && document.getElementById("movie-time-label").textContent.includes("+0 ps")')
     assert evaluate('selectedDiodeFrame().animation')
+    assert evaluate('selectedDiodeFrame().phases.plus.length') == 20
+    assert evaluate('selectedDiodeFrame().near.phases.minus.length') == 40
+    assert evaluate('selectedDiodeFrame().phases.plus.every((row,z)=>row.every((v,x)=>Math.abs(Math.sin(v)-Math.sin(state.snapshot.diode_captures.events[0].phases.plus[z][x]))<2e-6))')
     assert evaluate('selectedDiodeFrame().maps.plus.length') == 20
     assert evaluate('selectedDiodeFrame().maps.minus[0].length') == 16
     assert evaluate('selectedDiodeFrame().near.z_mm[0]<0 && selectedDiodeFrame().near.z_mm.at(-1)>5')
@@ -109,9 +123,14 @@ def main():
     evaluate('document.getElementById("continue").click()')
     wait('state.status==="paused" && state.snapshot.roundtrip===2 && !busy')
     assert evaluate('state.recording.roundtrip') == 1
+    call("Page.reload", {"ignoreCache":True})
+    wait('typeof DiodePhase!=="undefined" && !!state?.snapshot && DiodePhase.mode==="both"')
+    assert evaluate('DiodePhase.threshold') == .05
+    evaluate('document.querySelector("input[name=beam-view][value=intensity]").click()')
+    assert evaluate('document.getElementById("plus-phase-card").hidden && !document.getElementById("plus-intensity-card").hidden')
     assert not errors, errors
     ws.close()
-    print("Movie browser PASS: requested recording, auto pause, all three maps, peak agreement, single-step slider, playback, moment selection, responsive/large text, restore snapshots, continuation; no JS exceptions")
+    print("Movie browser PASS: requested recording, auto pause, intensity/phase/both controls, phase fade/persistence, synchronized phase and intensity, peak agreement, single-step slider, playback, moment selection, responsive/large text, restore snapshots, continuation; no JS exceptions")
 
 
 if __name__ == "__main__":

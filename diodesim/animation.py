@@ -16,7 +16,7 @@ MAX_BYTES = 8_000_000_000
 def frame_budget(config):
     """Upper bound for three windows: diode, carriers and surrounding air, float32."""
     count = 2*math.ceil(WINDOW_PS/config.dt_ps)+1
-    size = 3*count*(3*config.nz+4*config.near_cells)*config.nx*4
+    size = 3*count*(5*config.nz+8*config.near_cells)*config.nx*4
     if size > MAX_BYTES:
         raise ValueError(f"Full-resolution recording needs about {size/1e9:.2f} GB; limit is 8 GB. Reduce lateral/material cells (time resolution is never decimated).")
     return size
@@ -28,6 +28,8 @@ class FrameSink:
         self.starts = np.asarray([w[0] for w in windows], dtype=np.int64)
         self.lengths = np.asarray([w[1]-w[0]+1 for w in windows], dtype=np.int64)
         self.offsets = np.asarray(np.cumsum([0, *self.lengths[:-1]]), dtype=np.int64)
+        self.phases = np.memmap(Path(path).with_suffix(".phase.bin"), mode="w+", dtype="<f4",
+            shape=(int(self.lengths.sum()), 2, config.nz, config.nx))
         self.frames = np.memmap(path, mode="w+", dtype="<f4",
             shape=(int(self.lengths.sum()), 3, config.nz, config.nx))
 
@@ -36,8 +38,11 @@ class FrameSink:
             if start <= solver.step_number < start+length:
                 self.frames[int(offset+solver.step_number-start)] = [
                     abs(solver.plus)**2, abs(solver.minus)**2, solver.carriers]
+                self.phases[int(offset+solver.step_number-start)] = np.mod(np.angle([solver.plus,solver.minus]),2*np.pi)
 
     def close(self):
+        self.phases.flush()
+        self.phases._mmap.close()
         self.frames.flush()
         self.frames._mmap.close()
 
@@ -53,6 +58,7 @@ class Recording:
         self.path = self.directory/"frames.bin"
         self.near_path = self.directory/"near-frames.bin"
         self.near_frames = None
+        self.near_phases = None
         self.config = solver.config
         self.id = uuid.uuid4().hex
         self.meta = {"id":self.id, "status":"arming", "clips":[], "dt_ps":self.config.dt_ps}
@@ -88,6 +94,8 @@ class Recording:
                 "total_intensity":event["total_intensity"], "clipped_before_start":center-halo<lo})
         self.meta.update(status="building", clips=clips, shape=[3,c.nz,c.nx],
                          dtype="float32", fields=["plus","minus","carriers"],
+                         phase_shape=[2,c.nz,c.nx], phase_range_rad=[0,2*np.pi],
+                         phase_reference="slowly varying complex envelope; optical carrier removed",
                          axes={"x_um":replay.x_um.tolist(), "z_mm":replay.z_mm.tolist()})
         if not windows:
             self.meta.update(status="empty", message="No nonzero diode intensity moments were found.")
@@ -103,10 +111,12 @@ class Recording:
             if progress:
                 progress()
         self.sink.frames.flush()
+        self.sink.phases.flush()
         self.near_frames = np.memmap(self.near_path, mode="w+", dtype="<f4",
             shape=(len(self.sink.frames), 2, 2*c.near_cells, c.nx))
+        self.near_phases = np.memmap(self.directory/"near-phases.bin",mode="w+",dtype="<f4",shape=self.near_frames.shape)
         distances = nearfield._distances(c)
-        self.meta.update(near_shape=[2,2*c.near_cells,c.nx], near_field={
+        self.meta.update(near_shape=[2,2*c.near_cells,c.nx], near_phase_shape=[2,2*c.near_cells,c.nx], near_field={
             "z_mm":np.r_[-distances[::-1],c.length_mm+distances].tolist(),
             "samples_per_side":c.near_cells, "trace_dt_ps":replay.near_stride*c.dt_ps})
         # Reuse the snapshot reconstruction at EVERY recorded time. The facet
@@ -116,7 +126,9 @@ class Recording:
             offset, length = int(self.sink.offsets[i]), int(self.sink.lengths[i])
             air_peak = 0.0
             for j in range(length):
-                air = nearfield.reconstruct(replay, clip["start_step"]+j)
+                fields = nearfield.reconstruct(replay, clip["start_step"]+j, complex_fields=True)
+                air = np.abs(fields)**2
+                self.near_phases[offset+j] = np.mod(np.angle(fields),2*np.pi)
                 self.near_frames[offset+j] = air
                 finite = air[np.isfinite(air)]
                 if finite.size:
@@ -125,6 +137,7 @@ class Recording:
                     progress()
             clip["air_peak_intensity"] = air_peak
         self.near_frames.flush()
+        self.near_phases.flush()
         self.seed_path.unlink(missing_ok=True)
         for i, clip in enumerate(clips):
             offset, length = int(self.sink.offsets[i]), int(self.sink.lengths[i])
@@ -132,7 +145,7 @@ class Recording:
             if not math.isfinite(peak):
                 raise ValueError("Recorded intensities exceed the float32 display range")
             clip["peak_intensity"] = peak
-        self.meta.update(status="ready", bytes=int(self.sink.frames.nbytes+self.near_frames.nbytes))
+        self.meta.update(status="ready", bytes=int(self.sink.frames.nbytes+self.near_frames.nbytes+self.sink.phases.nbytes+self.near_phases.nbytes))
 
     def frame(self, ident, clip, index):
         if ident != self.id or self.meta["status"] != "ready":
@@ -142,9 +155,14 @@ class Recording:
         if type(index) is not int or not 0 <= index < self.meta["clips"][clip]["frames"]:
             raise ValueError("Invalid animation frame")
         row = int(self.sink.offsets[clip])+index
-        return self.sink.frames[row].tobytes()+self.near_frames[row].tobytes()
+        return (self.sink.frames[row].tobytes()+self.near_frames[row].tobytes()
+                +self.sink.phases[row].tobytes()+self.near_phases[row].tobytes())
 
     def close(self):
+        if self.near_phases is not None:
+            self.near_phases.flush()
+            self.near_phases._mmap.close()
+            self.near_phases = None
         if self.near_frames is not None:
             self.near_frames.flush()
             self.near_frames._mmap.close()

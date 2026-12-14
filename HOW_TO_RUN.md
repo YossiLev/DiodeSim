@@ -153,6 +153,24 @@ and disappear on replacement, new-run/load/import or server shutdown. The optica
 snapshot view. Exterior slice positions work during playback; gray marks unavailable
 fields and existing lens/reconstruction limits still apply.
 
-The updated native engine uses ABI 8. Rebuild with
+The updated native engine uses ABI 9. Rebuild with
 `.venv/bin/python -m diodesim.build_native`, restart the server, and hard-refresh
 (Ctrl+Shift+R) to load the controls.
+
+
+## Display phase fronts
+
+In **Inside the diode**, choose **Intensity only**, **Phase only**, or **Both**
+above the beam maps. Both provides four optical images: intensity and phase for
+each direction. It works for captured snapshots, Current state, and new animations,
+including the surrounding air on both sides.
+
+Use the cyclic 0–2π color key to read the slowly varying envelope phase. Low light
+fades to white; adjust **Full phase color above … %** to control the fade. Gray
+indicates unavailable fields. This is envelope phase; the optical carrier itself
+is not resolved. The phase reference stays fixed during playback.
+
+Old saved intensity captures do not contain phase. Choose Current state or advance
+a complete round trip to collect it. Existing temporary movies are replaced when
+the server restarts. Native ABI 9 is required: rebuild with
+`.venv/bin/python -m diodesim.build_native`, restart and Ctrl+Shift+R.

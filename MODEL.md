@@ -165,7 +165,7 @@ Relevant model hierarchy references from the physics discussion:
 
 ## Native CPU execution
 
-The optional `c-fftw-cpu-8` engine executes the same discrete model and time grid
+The optional `c-fftw-cpu-9` engine executes the same discrete model and time grid
 in C, using up to six OpenMP threads by default for large grids (bounded by the
 reported CPU count). FFTW3 handles transverse transforms; NumPy still refills the
 delayed arm's overlap-save caches.
@@ -206,8 +206,8 @@ updates remain enabled. This is an intentional timing experiment, not a complete
 physical free-space propagation model. Bypassing the filter also removes the
 prototype's lumped optical bandwidth constraint and can change pulse formation.
 
-Both numerical backends implement this mode. The C interface is ABI 8, backend
-`c-fftw-cpu-8`; rebuild the library after updating. The configuration is saved in
+Both numerical backends implement this mode. The C interface is ABI 9, backend
+`c-fftw-cpu-9`; rebuild the library after updating. The configuration is saved in
 checkpoints; old configurations without the field default to full arms. There is
 no conversion of an existing populated full-arm history into a delay-only run:
 choose the mode before Start new run. Mirror profiles use unchanged outgoing
@@ -349,7 +349,7 @@ without altering the solver equation version. New files have 27 archive entries,
 including the facet history and completed exterior maps. Previous formats remain
 readable. Old checkpoints start collecting upon continuation;
 a restore partway through an RT waits for the next wholly observed RT before
-publishing moments. Native ABI is 8. Rebuild and restart before using this version.
+publishing moments. Native ABI is 9. Rebuild and restart before using this version.
 
 
 ### Independent Gaussian optical geometry bench (2026-12-06)
@@ -552,7 +552,7 @@ frame per tick and waits for each load; it never skips simulation time samples.
 The server owns a temporary-directory root so shutdown cleans up even if a busy
 worker must be terminated. A new request or state replacement removes the old
 movie; ordinary Continue retains it. Saved checkpoints/configurations do not
-contain movie data. Storage upper bound is `3*(2*ceil(50/dt)+1)*(3*nz+4*near_cells)*nx*4` bytes,
+contain movie data. Storage upper bound is `3*(2*ceil(50/dt)+1)*(5*nz+8*near_cells)*nx*4` bytes,
 with an 8 GB cap plus a free-space check including checkpoint overhead. RAM must
 also accommodate the temporary replay solver. Carrier maps remain
 synchronized rather than showing the end-of-RT carrier state during playback.
@@ -583,3 +583,55 @@ Budgets/UI estimates and ready byte counts include both files, and cleanup close
 both maps. Near-field reconstruction is only done for explicitly requested clips;
 ordinary runs/polling do not acquire additional movie work or arrays. This change
 requires a server restart and browser refresh, but no C/ABI change (still ABI 8).
+
+
+### Phase maps and phase-preserving captures (2026-12-14)
+
+The beam-map selector displays intensity only (default), phase only, or both,
+independently of the carrier chart. Both directions use wrapped envelope phase
+`phi = arg(E) mod 2pi`, including the surrounding air. The optical carrier has
+already been removed from these solver envelopes. A fixed phase reference/color
+wheel is used across times and directions; no per-frame phase alignment, unwrapping
+or fitted wavefront is imposed. Absolute global phase is arbitrary, but the stored
+relative phases are preserved.
+
+`phase.js` defines cyclic HSL colors (0 and 2pi identical), blended toward white
+with `weight=sqrt(clamp(I/(Iref*f),0,1))`. The user adjusts f (default .1 =10%).
+Iref is the same shared optical reference as intensity maps, including exterior
+fields and per-clip maxima, with the existing fixed-scale override respected.
+Zero light is white, and unavailable phase stays gray. A shared legend marks
+0, pi/2, pi, 3pi/2 and 2pi. Radio/fade preferences are browser-local only.
+
+Strong-moment candidates now preserve `capture_fields[bins,2,nz,nx]` and
+`capture_completed_fields[3,2,nz,nx]` in complex64. C copies fields only when the
+existing intensity-candidate score improves, avoiding per-step atan2 in ordinary
+runs. `near_completed_fields[3,2,2*near_cells,nx]` retains reconstructed complex64
+air fields. Snapshot JSON exposes wrapped phase arrays alongside existing intensity
+arrays, with matching preview/full-resolution selection and unavailable-row masks.
+`nearfield.reconstruct(...,complex_fields=True)` returns the propagated complex
+fields before magnitude squaring, sharing the same timing/diffraction calculation.
+No field evolution or material equation changes were made.
+
+Checkpoint schema3/solver version4 remains; the three new diagnostic arrays make
+30 entries in current archives. Original core capture/near arrays remain optional
+for old-format import. Separate phase start/RT provenance prevents invented phase
+in old intensity-only captures; current fields can still be inspected, and a new
+complete RT restores full phase captures. Validation checks shapes/dtypes, finite
+candidate fields and phase provenance. Extra capture memory is included in the
+600 MB state budget.
+
+ABI **9** extends the pointer table to43: entry41 is complex64 candidate fields,
+entry42 is optional float32 movie phase output. Field arrays and calculations stay
+complex128/float64. Requested movies save two additional phase planes at every
+stored dt; only requested replay does the per-cell phase calculation. Exterior
+phase derives from reconstructed complex fields at each movie time. Binary frame
+layout is: `[3,nz,nx]` diode intensities/carriers, `[2,2*near_cells,nx]` exterior
+intensities, `[2,nz,nx]` diode phases, `[2,2*near_cells,nx]` exterior phases, all
+float32. Metadata supplies phase shapes/range/reference. Budget, disk cleanup and
+browser cache counts include the added phase files; recording cap remains8 GB.
+
+Verification covers known complex wavefronts and global offsets, captured phases
+versus fields/intensities, Python/C agreement, old/new checkpoint continuation,
+all diode/exterior movie phase frames, cyclic colors and low-intensity fading.
+Browser coverage includes radio modes, fade setting, persistence, phase in movies,
+responsive/large-text layout and standard workflow regression.

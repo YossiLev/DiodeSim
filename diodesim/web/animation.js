@@ -30,7 +30,7 @@ globalThis.DiodeMovie = (() => {
       :phase==="ready"?`RT ${meta?.roundtrip}: ${meta?.clips.length} temporary clips · Δt ${fmt(meta?.dt_ps,6)} ps · ${fmt((meta?.bytes||0)/1e6,1)} MB on disk. Play or scrub below.`
       :phase==="error"?`Recording failed: ${next?.message||"see run status"}`
       :phase==="empty"?"No nonzero diode intensity moments were found in the selected round trip."
-      :`On demand: three strong moments, ±50 ps at every simulation time step. Windows are clipped at round-trip boundaries. The run pauses automatically. Maximum temporary frame storage: ${fmt(3*(2*Math.ceil(50/s.snapshot.derived.dt_ps)+1)*(3*s.snapshot.config.nz+4*Math.min(s.snapshot.config.nz,128))*s.snapshot.config.nx*4/1e6,1)} MB (8 GB limit).`;
+      :`On demand: three strong moments, ±50 ps at every simulation time step. Windows are clipped at round-trip boundaries. The run pauses automatically. Maximum temporary frame storage: ${fmt(3*(2*Math.ceil(50/s.snapshot.derived.dt_ps)+1)*(5*s.snapshot.config.nz+8*Math.min(s.snapshot.config.nz,128))*s.snapshot.config.nx*4/1e6,1)} MB (8 GB limit).`;
   }
   async function show(target){
     if(!meta)return false;
@@ -51,7 +51,7 @@ globalThis.DiodeMovie = (() => {
       if(generation!==request||meta?.id!==id)return false;
       const [,nz,nx]=meta.shape;
       const [,nearRows]=meta.near_shape;
-      if(data.length!==3*nz*nx+2*nearRows*nx)throw Error("Recorded frame has an unexpected size");
+      if(data.length!==5*nz*nx+4*nearRows*nx)throw Error("Recorded frame has an unexpected size");
       const maps={};
       ["plus","minus","carriers"].forEach((name,ch)=>{maps[name]=Array.from({length:nz},(_,z)=>data.subarray((ch*nz+z)*nx,(ch*nz+z+1)*nx));});
       const near={...meta.near_field};
@@ -59,7 +59,16 @@ globalThis.DiodeMovie = (() => {
         const start=3*nz*nx+(ch*nearRows+z)*nx,row=data.subarray(start,start+nx);
         return row.every(Number.isFinite)?row:null;
       });});
-      frame={maps,near,animation:true,axes:meta.axes,peak:meta.clips[moment].peak_intensity};
+      const phaseOffset=3*nz*nx+2*nearRows*nx, phases={};
+      ["plus","minus"].forEach((name,ch)=>{
+        phases[name]=Array.from({length:nz},(_,z)=>{const start=phaseOffset+(ch*nz+z)*nx;return data.subarray(start,start+nx);});
+      });
+      near.phases={};
+      ["plus","minus"].forEach((name,ch)=>{near.phases[name]=Array.from({length:nearRows},(_,z)=>{
+        const start=phaseOffset+2*nz*nx+(ch*nearRows+z)*nx,row=data.subarray(start,start+nx);
+        return row.every(Number.isFinite)?row:null;
+      });});
+      frame={maps,phases,near,animation:true,axes:meta.axes,peak:meta.clips[moment].peak_intensity};
       displayed=requested;drawDiode();return true;
     }catch(error){if(error.name!=="AbortError"){stop();message(error.message,true);}return false;}
   }

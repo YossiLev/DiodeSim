@@ -36,7 +36,7 @@
 /* Linked from NumPy's sampler library; uses the existing checkpointable RNGs. */
 extern void random_standard_normal_fill(bitgen_t *, ptrdiff_t, double *);
 /* Python checks these before passing raw pointers across the ctypes boundary. */
-int diodesim_abi_version(void) {return 8;}
+int diodesim_abi_version(void) {return 9;}
 const char *diodesim_numpy_version(void) {return DIODESIM_NUMPY_VERSION;}
 extern const char fftw_version[];
 const char *diodesim_fftw_version(void) {return fftw_version;}
@@ -79,7 +79,7 @@ typedef int (*callback)(int event);
 typedef struct {
     int nx,nz,nt,threads,substeps,capture_bins,near_stride,near_slots,geometry,record_count; int64_t step;
     double dt,dz,noise,extract,dx;
-    void *a[41]; Arm arms[2]; bitgen_t *rng[2]; callback call;
+    void *a[43]; Arm arms[2]; bitgen_t *rng[2]; callback call;
 } State;
 /* Persistent arrays passed through State.a (all contiguous, double precision).
  * Diode arrays are [nz][nx], flattened as i = z*nx + x; x varies fastest.
@@ -115,6 +115,8 @@ typedef struct {
  *                 Returning full ABCD maps are applied in arm-cache refills.
  * 37 / 38 / 39    optional movie range starts/lengths/frame offsets [record_count].
  * 40              float32 movie frames [sum(lengths)][3][nz][nx], disk mapped.
+ * 41              complex64 strongest-candidate fields [capture_bins][2][nz][nx].
+ * 42              float32 movie phases [sum(lengths)][2][nz][nx], disk mapped.
  */
 /* Squared envelope magnitude, not calibrated optical watts. */
 static double power(double complex z) {return creal(z)*creal(z)+cimag(z)*cimag(z);}
@@ -337,6 +339,8 @@ int diodesim_advance(State *s,int64_t steps) {
             double *dest=maps+(size_t)slot*3*n;
             for(int i=0;i<n;i++) {dest[i]=power(p[i]);dest[n+i]=power(m[i]);}
             memcpy(dest+2*n,pop,n*sizeof(double));
+            float complex *cf=(float complex *)s->a[41]+(size_t)slot*2*n;
+            for(int i=0;i<n;i++) {cf[i]=(float complex)p[i];cf[n+i]=(float complex)m[i];}
         }
         /* 7a. Construct diagnostic fields; these do not feed back into the
          * propagation. Linked geometry uses full one-way mirror operators;
@@ -416,7 +420,13 @@ int diodesim_advance(State *s,int64_t steps) {
             if(s->step>=start && s->step<start+length) {
                 int64_t frame=((int64_t *)s->a[39])[clip]+s->step-start;
                 float *dest=(float *)s->a[40]+frame*3*n;
-                for(int i=0;i<n;i++) {dest[i]=(float)power(p[i]);dest[n+i]=(float)power(m[i]);dest[2*n+i]=(float)pop[i];}
+                float *ph=(float *)s->a[42]+frame*2*n;
+                for(int i=0;i<n;i++) {
+                    dest[i]=(float)power(p[i]);dest[n+i]=(float)power(m[i]);dest[2*n+i]=(float)pop[i];
+                    double pp=atan2(cimag(p[i]),creal(p[i])),pm=atan2(cimag(m[i]),creal(m[i]));
+                    ph[i]=(float)(pp<0?pp+6.283185307179586:pp);
+                    ph[n+i]=(float)(pm<0?pm+6.283185307179586:pm);
+                }
             }
         }
         if(s->step%s->nt==0) {

@@ -1,6 +1,6 @@
 # DiodeSim — project and physics handoff
 
-Last updated: 2026-12-10 (Asia/Jerusalem).
+Last updated: 2026-12-14 (Asia/Jerusalem).
 
 ## Purpose and current stage
 
@@ -1393,3 +1393,166 @@ Verification:
 Next: inspect an established pulse train in the expanded view. Near-field accuracy,
 coarse facet trace warnings, finite lateral windows and ideal optics limits remain
 those of the snapshot diagnostic; no additional physics was introduced here.
+
+
+## Physical carrier–photon accounting discussion — 2026-12-14
+
+User identified that stimulated carrier depletion must match photon creation in
+both beams, and injection current integrated over time must map to photon number.
+Confirmed from source: the normalized prototype does NOT enforce that accounting.
+Gain depletion is I_opt*N/Sg, while optical intensity gain is gg*(N-0.3); at the
+instantaneous transparency population N=0.3 the latter is zero but depletion is
+nonzero. Arbitrary saturation scales/field normalization and current/(current+1 A)
+pump mapping also prevent an absolute current-to-power interpretation. This is a
+model limitation, not a missing factor of two in field amplitude propagation.
+
+Requirement for a future calibrated model: use the same signed stimulated exchange
+rate for loss of electron–hole pairs and creation of photons summed over both
+propagation directions; absorption reverses that exchange. Injection supplies
+eta_inj*I/q pairs/s. Recombination outside modeled beams, leakage, carrier extraction,
+transport and optical boundary fluxes require separate accounting. At narrowband
+1064 nm, photon energy hc/lambda ~1.87e-19 J and hnu/q ~1.165 J/C, hence 1 A of
+net current actually converted by stimulated emission corresponds to ~1.165 W
+of optical generation averaged without carrier storage change. Total drive current
+is not generally identical to this stimulated-equivalent current; pulses can draw
+stored carriers. Electrical input power is VI, distinct from photon-generation
+power. Do not count an electron and a hole as two emitted photons.
+
+No solver equations were changed during this discussion. Next: agree on absolute
+field/carrier normalization and active volume/vertical overlap, define a common
+stimulated gain/absorption law, then design a discretely conservative update and
+verify local/global carrier–photon ledgers before fitting experimental values.
+
+
+## Transparency-referenced population and spontaneous emission — 2026-12-14
+
+User proposes signed N relative to zero net stimulated gain, rather than bounded
+0..1 occupation, and requests spontaneous-emission consideration. Discussion:
+this reference is optical transparency at a chosen wavelength/temperature/bias,
+not generally thermal equilibrium. A suitable variable is N=n_actual-n_tr; it may
+be negative but absolute carrier density must stay nonnegative. Near transparency,
+g_modal ~ a*N (with confinement consistently defined). Stimulated emission/absorption
+should drive N toward zero: positive N supplies gain and depletes; negative N
+absorbs and increases; N=0 has balanced net stimulated exchange.
+
+A coordinate shift alone does not repair the existing energy imbalance. Physical
+n_tr/active volume are still needed for absolute current conversion and nonlinear
+recombination. Carrier loss from total spontaneous recombination must use the
+absolute population, not sqrt(signed N); it remains nonzero at transparency. Only
+the fraction coupled to modeled guided directions/band contributes to stochastic
+field sources; other spontaneous photons belong in an outgoing-radiation ledger.
+At transparency the incident coherent beam has zero stimulated gain, but total
+output intensity can include added spontaneous light. Guided-noise normalization
+must follow photon rates, dt, volumes and represented bandwidth, not arbitrary
+noise amplitude. A unified material law plus distinct injection/extraction biases
+is a proposed direction, not an implemented change. No solver code changed.
+
+
+## Intensity / phase / both beam maps — 2026-12-14
+
+User requested radio options on Inside the diode for **Intensity only**, **Phase
+only**, and **Both**, for both propagation directions, with a cyclic0–2pi color
+map and weak-light phase fading toward white. Implemented across current state,
+strong-moment snapshots and requested movies, including the surrounding air.
+
+Completed:
+
+- New phase controls above the optical cards. Intensity remains the default.
+  Both displays forward/backward intensity cards plus a separate phase card for
+  each direction. Carrier chart and slice retain their existing purpose.
+- `web/phase.js` implements a fixed cyclic color wheel (0=2pi), common legend
+  at0,pi/2,pi,3pi/2,2pi, and blend-to-white weight
+  `sqrt(clamp(I/(Iref*fade_threshold),0,1))`. Default threshold10%, adjustable
+  0.1..100% of the shared intensity reference. Zero light is white; missing data
+  is gray. Shared scales include exterior fields and fixed-scale overrides.
+  Radio/fade preferences persist locally under `diodesim.phaseView.v1`, separate
+  from simulation configuration/checkpoints. Mode changes do not advance/reset.
+- Display is **slowly varying envelope phase arg(E±)** wrapped0–2pi. Optical
+  carrier oscillations are not sampled by this grid. No frame-by-frame phase
+  subtraction or reference reset: temporal/lateral relative phase is preserved.
+  UI explains envelope convention, weak-light masking and unavailable phases.
+- Capture candidates now copy complex64 forward/backward fields whenever the
+  existing peak score improves; completed chosen fields are retained. This avoids
+  per-step angle computations in ordinary runs. Added arrays `capture_fields`,
+  `capture_completed_fields`, and `near_completed_fields`. Snapshot phase values
+  derive from these complex fields, not intensity-only approximations.
+- `nearfield.reconstruct(...,complex_fields=True)` exposes the same propagated
+  fields before squaring. Snapshot/movies derive intensity AND phase from that
+  single reconstruction, preserving timing, interpolation, diffraction and lens
+  limits. Unavailable exterior rows have null phase as well as null intensity.
+- Current snapshot includes `phases.plus/minus`; captured events also include
+  `phases`, and `near_field.phases` contains exterior values. Preview selection
+  matches intensity axes. Intraroundtrip updates remain scalar-only.
+- Checkpoints retain phase arrays/provenance with unchanged schema3/solver4;
+  current archive has30 arrays. Old intensity-only captures load without fabricated
+  phase: UI directs user to Current state or another complete RT. New completed
+  RT recollects phase. New/partial capture checkpoint continuation is preserved.
+  Extra complex capture arrays are accounted in state-memory checks.
+- Requested movie replay stores float32 phase planes in extra disk maps. Frame
+  binary concatenates diode intensity/carriers, air intensity, diode phase and air
+  phase. Metadata contains phase shapes/range/reference. The browser decodes all
+  synchronized planes on the same frame request; no per-phase extra network request.
+  Budget formula is now3*(2*ceil(50/dt)+1)*(5*nz+8*near_cells)*nx*4 bytes. All
+  files close/clean with the movie; cap remains8 GB. Ordinary unrequested runs
+  have no movie phase file or per-step movie atan2 work.
+- Native ABI **8→9**, backend `c-fftw-cpu-9`, pointer table43 entries:41 candidate
+  complex64 fields,42 optional float32 movie phases. Complex field evolution,
+  material equations, RNG draw order, timings, etc. are unchanged. Rebuilt with
+  `.venv/bin/python -m diodesim.build_native`. User server not restarted/touched;
+  restart and Ctrl+Shift+R to load. Other computers must rebuild their backend.
+- README.md, MODEL.md and HOW_TO_RUN.md updated with controls, phase convention,
+  old-capture handling, binary format, resource accounting and ABI9 instructions.
+
+Verification:
+
+- **122 tests passed in68.22s** in full suite (`DIODESIM_THREADS=2`, with local
+  socket permission for HTTP fixtures). New `tests/test_phase.py` checks known
+  wavefront/global phase, peak fields/intensities/phases, checkpoint continuation,
+  old intensity-only files and Python/C agreement.
+- Movie tests compare every diode/exterior phase frame with original complex
+  fields (circular comparison) and still verify untouched live state/RNGs.
+- `node tests/phase_colors.js`: cyclic endpoints, negative-angle wrap, zero-light
+  white, fade and adjustable threshold. Existing client progress checks pass.
+- Isolated headless browser passed existing simulation smoke, optics and extended
+  movie workflow: all three radio modes, both directions and air, synchronized
+  movie phase, fade/persistence, mobile/large text, restore snapshots and Continue.
+  No JS exceptions. Existing optics browser test needed a wait after reload for
+  initial server state before staging; independent bench readiness does not imply
+  the API state has arrived. Inspected `/tmp/diodesim-movie-browser.png` showing
+  the shared legend and all four optical cards. User runs were untouched.
+
+Outstanding / next steps:
+
+- User review on a developed pulse train/known mode. Early noise naturally has
+  irregular phase; weak-light whiteness is a visualization confidence cue.
+- Absolute envelope phase has arbitrary global reference; this view does not
+  reconstruct the optical carrier or introduce coherent carrier-grating physics.
+  Numerical phase accuracy still requires converged sampling and nearfield traces.
+- Optional later phase unwrapping, relative-wavefront fits, or lineouts can be
+  considered if requested. Signed transparency population and conservative
+  carrier/photon physics discussed above remain proposals, not implemented here.
+
+## Phase curves in the diode slice — 2026-12-14
+
+Completed user request: the “Inspect a longitudinal slice” chart now overlays
+forward/backward envelope phase as dashed lines in the same teal/orange colors
+as their solid intensity curves. Intensity remains normalized to the shared slice
+peak on the left axis; phase has an independent fixed 0–2π right axis. This slice
+always shows both quantities, independently of the beam-map radio selection.
+Phase lines break at wrapped jumps greater than π and at unavailable/zero-light
+samples. No unwrapping or phase reference subtraction is performed.
+
+`opticalSlice` can select matching phase rows from the current state, selected
+strong moment, or animation frame, including both exterior air regions. Missing
+legacy phases remain absent. No backend, C ABI, solver physics or data-transfer
+changes. Existing null intensity samples now remain gaps in the slice rather than
+being coerced into zero. The chart caption describes line styles, colors and axes.
+
+Verification: `node tests/slice_phase.js` checks diode/air row selection, missing
+legacy phases, actual chart dash settings, independent scales and wrap/missing-data
+breaks. Existing client progress, phase color and optics model Node checks pass;
+JavaScript syntax and `git diff --check` pass. No server restart or user run was
+performed. Refresh the browser to load the changed client.
+
+Next: user review of phase lineouts on their developed pulse/mode; previous
+physical calibration and conservation proposals remain outstanding.

@@ -156,7 +156,7 @@ def test_on_demand_recording_api_pauses_and_streams_individual_frames(service):
     raw = req(f'/api/recording/frame?id={meta["id"]}&clip=0&frame={clip["peak_frame"]}')
     data = np.frombuffer(raw,dtype="<f4")
     frame = data[:3*20*16].reshape(3,20,16)
-    air = data[3*20*16:].reshape(2,40,16)
+    air = data[3*20*16:3*20*16+2*40*16].reshape(2,40,16)
     peak = ready["snapshot"]["diode_captures"]["events"][0]["maps"]
     np.testing.assert_allclose(frame,np.array([peak["plus"],peak["minus"],peak["carriers"]]),rtol=1e-6,atol=1e-20)
     expected_air = ready["snapshot"]["diode_captures"]["events"][0]["near_field"]

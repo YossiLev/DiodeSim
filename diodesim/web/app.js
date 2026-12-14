@@ -112,9 +112,9 @@ function canvasContext(canvas) {
   const ctx=canvas.getContext("2d");ctx.scale(ratio,ratio);return {ctx,w:rect.width,h:rect.height};
 }
 function chart(id, series, xlabel, ylabel="Normalized value", bounds=null, xGrid=null) {
-  const canvas=$(id),p=canvasContext(canvas);if(!p)return;const {ctx,w,h}=p,l=62*textScale,r=18*textScale,t=28*textScale,b=44*textScale;
+  const canvas=$(id),p=canvasContext(canvas);if(!p)return;const {ctx,w,h}=p,l=62*textScale,r=(series.some(a=>a.phase)?52:18)*textScale,t=28*textScale,b=44*textScale;
   let xmin=Infinity,xmax=-Infinity,ymin=Infinity,ymax=-Infinity;
-  for(const a of series){for(const v of a.x||[]){if(Number.isFinite(v)){xmin=Math.min(xmin,v);xmax=Math.max(xmax,v);}}for(const v of a.y||[]){if(Number.isFinite(v)){ymin=Math.min(ymin,v);ymax=Math.max(ymax,v);}}}
+  for(const a of series){for(const v of a.x||[]){if(Number.isFinite(v)){xmin=Math.min(xmin,v);xmax=Math.max(xmax,v);}}if(!a.phase)for(const v of a.y||[]){if(Number.isFinite(v)){ymin=Math.min(ymin,v);ymax=Math.max(ymax,v);}}}
   if(bounds) [xmin,xmax,ymin,ymax]=bounds;
   const hasRange=Number.isFinite(xmin)&&xmin<xmax;
   if(!Number.isFinite(xmin)){xmin=0;xmax=1;ymin=0;ymax=1;}if(xmin===xmax)xmax=xmin+1;
@@ -125,6 +125,7 @@ function chart(id, series, xlabel, ylabel="Normalized value", bounds=null, xGrid
     const y=t+(h-t-b)*i/4;
     ctx.beginPath();ctx.moveTo(l,y);ctx.lineTo(w-r,y);ctx.stroke();
     ctx.textAlign="right";ctx.fillText(fmt(ymax-(ymax-ymin)*i/4,2),l-9,y+3);
+    if(series.some(a=>a.phase)){ctx.textAlign="left";ctx.fillText(["2π","3π/2","π","π/2","0"][i],w-r+7,y+3);}
   }
   const plotWidth=w-l-r;
   const ticks=xGrid?(hasRange?xGrid(xmin,xmax,plotWidth):[]):Array.from({length:5},(_,i)=>{
@@ -138,8 +139,20 @@ function chart(id, series, xlabel, ylabel="Normalized value", bounds=null, xGrid
     ctx.fillText(label,x,h-25*textScale);
   }
   ctx.fillStyle="#617c89";ctx.textAlign="left";ctx.fillText(ylabel,l,14*textScale);ctx.textAlign="center";ctx.fillText(xlabel,l+(w-l-r)/2,h-7*textScale);
+  if(series.some(a=>a.phase)){ctx.textAlign="right";ctx.fillText("Phase (rad)",w-5,14*textScale);}
   ctx.save();ctx.beginPath();ctx.rect(l,t,w-l-r,h-t-b);ctx.clip();
-  series.forEach((a,index)=>{ctx.strokeStyle=a.color||colors[index%3];ctx.lineWidth=1.7;ctx.beginPath();let started=false;for(let i=0;i<(a.x||[]).length;i++){if(!Number.isFinite(a.y[i])){started=false;continue;}const x=l+(a.x[i]-xmin)/(xmax-xmin)*(w-l-r),y=t+(ymax-a.y[i])/(ymax-ymin)*(h-t-b);if(started)ctx.lineTo(x,y);else{ctx.moveTo(x,y);started=true;}}ctx.stroke();});ctx.restore();
+  series.forEach((a,index)=>{
+    ctx.strokeStyle=a.color||colors[index%3];ctx.lineWidth=1.7;ctx.setLineDash(a.phase?[6,4]:[]);ctx.beginPath();let started=false;
+    for(let i=0;i<(a.x||[]).length;i++){
+      if(!Number.isFinite(a.y[i])){started=false;continue;}
+      const x=l+(a.x[i]-xmin)/(xmax-xmin)*(w-l-r);
+      const y=t+(a.phase?1-a.y[i]/(2*Math.PI):(ymax-a.y[i])/(ymax-ymin))*(h-t-b);
+      // Wrapped phase has a seam; do not draw a false jump across the plot.
+      if(a.phase&&i>0&&Math.abs(a.y[i]-a.y[i-1])>Math.PI)started=false;
+      if(started)ctx.lineTo(x,y);else{ctx.moveTo(x,y);started=true;}
+    }
+    ctx.stroke();
+  });ctx.restore();
 }
 function wavelengthSpectrum(spectrum, carrierNm) {
   const lightSpeedNmTHz=299792.458;
@@ -181,21 +194,26 @@ function drawOpticalSpectrum() {
   chart("spectrum-chart",[series],xlabel,"Relative power (dB)",null,wavelength?wavelengthTicks:null);
 }
 function matrixPeak(data){let peak=1e-30;for(const row of data)if(row)for(const value of row)if(value>peak)peak=value;return peak;}
-function paintMapBand(ctx,data,nx,peak,x,y,width,height){
+function paintMapBand(ctx,data,nx,peak,x,y,width,height,phases=null,phaseMode=false){
   const nz=data.length;
   if(!nz)return;
   const buffer=document.createElement("canvas");buffer.width=nz;buffer.height=nx;
   const bc=buffer.getContext("2d"),img=bc.createImageData(nz,nx);
   for(let z=0;z<nz;z++){
-    if(!data[z])continue;
+    if(!data[z]||(phaseMode&&!phases?.[z]))continue;
     for(let x=0;x<nx;x++){
       const q=Math.max(0,Math.min(1,data[z][x]/peak)),i=((nx-1-x)*nz+z)*4;
-      img.data[i]=Math.round(240-231*q);img.data[i+1]=Math.round(247-125*q);img.data[i+2]=Math.round(247-120*q);img.data[i+3]=255;
+      if(phaseMode){
+        if(!Number.isFinite(phases[z][x]))continue;
+        const rgb=DiodePhase.color(phases[z][x],data[z][x],peak,DiodePhase.threshold);
+        img.data[i]=rgb[0];img.data[i+1]=rgb[1];img.data[i+2]=rgb[2];
+      }else{img.data[i]=Math.round(240-231*q);img.data[i+1]=Math.round(247-125*q);img.data[i+2]=Math.round(247-120*q);}
+      img.data[i+3]=255;
     }
   }
   bc.putImageData(img,0,0);ctx.drawImage(buffer,x,y,width,height);
 }
-function heatmap(id,data,carrier=false,opticalPeak=null,near=null){
+function heatmap(id,data,carrier=false,opticalPeak=null,near=null,phase=null){
   const p=canvasContext($(id));if(!p||!data?.length||!state?.snapshot)return;
   const {ctx,w,h}=p,s=state.snapshot,l=55*textScale,t=28*textScale,b=42*textScale,r=22*textScale;
   const length=s.config.gain_length_mm+s.config.absorber_length_mm, width=w-l-r, height=h-t-b;
@@ -203,11 +221,11 @@ function heatmap(id,data,carrier=false,opticalPeak=null,near=null){
   const peak=carrier?1:fixedMapPeak||opticalPeak||matrixPeak(data), nx=data[0].length;
   ctx.clearRect(0,0,w,h);ctx.imageSmoothingEnabled=false;
   ctx.fillStyle="#dce0e3";ctx.fillRect(l,t,width,height);
-  paintMapBand(ctx,data,nx,peak,xAt(0),t,xAt(length)-xAt(0),height);
+  paintMapBand(ctx,data,nx,peak,xAt(0),t,xAt(length)-xAt(0),height,phase?.inside,!!phase);
   if(near){
     const mid=near.length/2;
-    paintMapBand(ctx,near.slice(0,mid),nx,peak,l,t,xAt(0)-l,height);
-    paintMapBand(ctx,near.slice(mid),nx,peak,xAt(length),t,xAt(2*length)-xAt(length),height);
+    paintMapBand(ctx,near.slice(0,mid),nx,peak,l,t,xAt(0)-l,height,phase?.air?.slice(0,mid),!!phase);
+    paintMapBand(ctx,near.slice(mid),nx,peak,xAt(length),t,xAt(2*length)-xAt(length),height,phase?.air?.slice(mid),!!phase);
   }
   ctx.font=`${10*textScale}px system-ui`;ctx.fillStyle="#617c89";ctx.textAlign="center";
   const ticks=near?[-length,0,length,2*length]:[0,length/4,length/2,3*length/4,length];
@@ -221,25 +239,26 @@ function heatmap(id,data,carrier=false,opticalPeak=null,near=null){
   }
   const boundary=s.config.orientation==="absorber_right"?s.config.gain_length_mm:s.config.absorber_length_mm;
   ctx.strokeStyle="#c16e36";ctx.setLineDash([4,4]);ctx.beginPath();ctx.moveTo(xAt(boundary),t);ctx.lineTo(xAt(boundary),h-b);ctx.stroke();ctx.setLineDash([]);
-  ctx.textAlign="right";ctx.fillText(`max ${fmt(peak)}`,w-r,14*textScale);
+  ctx.textAlign="right";ctx.fillText(phase?"Envelope phase · 0–2π":`max ${fmt(peak)}`,w-r,14*textScale);
 }
 function selectedDiodeFrame() {
   if(globalThis.DiodeMovie?.frame)return globalThis.DiodeMovie.frame;
   const s=state.snapshot, captures=s.diode_captures, event=diodeMoment==="current"?null:captures?.events?.[Number(diodeMoment)];
-  return {maps:event?.maps||s.maps, near:event?event.near_field:s.near_field, event, captures};
+  return {maps:event?.maps||s.maps, phases:event?event.phases:s.phases, near:event?event.near_field:s.near_field, event, captures};
 }
 function opticalPeak(frame){
   return Math.max(matrixPeak(frame.maps.plus),matrixPeak(frame.maps.minus),
     matrixPeak(frame.near?.plus||[]),matrixPeak(frame.near?.minus||[]));
 }
-function opticalSlice(frame, position){
+function opticalSlice(frame, position, phase=false){
   const s=state.snapshot, length=s.config.gain_length_mm+s.config.absorber_length_mm;
   const near=position<0||position>length, source=near?frame.near:frame.maps;
   const rows=near?(source?.z_mm||[]):(frame.axes||s.axes).z_mm;
   if(!rows.length)return [[],[]];
   let index=0;
   for(let i=1;i<rows.length;i++)if(Math.abs(rows[i]-position)<Math.abs(rows[index]-position))index=i;
-  return [source.plus[index]||[],source.minus[index]||[]];
+  const values=phase?(near?frame.near?.phases:frame.phases):source;
+  return [values?.plus?.[index]||[],values?.minus?.[index]||[]];
 }
 function renderCaptureControls() {
   const s=state.snapshot, select=$("diode-moment"), events=s.diode_captures?.events||[];
@@ -265,13 +284,25 @@ function drawDiode(){
   const s=state.snapshot, frame=selectedDiodeFrame(), maps=frame.maps;
   describeDiodeFrame(frame);
   const mapPeak=frame.animation?frame.peak:opticalPeak(frame);
-  heatmap("plus-map",maps.plus,false,mapPeak,frame.near?.plus);
-  heatmap("minus-map",maps.minus,false,mapPeak,frame.near?.minus);
+  DiodePhase.sync(frame);
+  if(DiodePhase.mode!=="phase"){
+    heatmap("plus-map",maps.plus,false,mapPeak,frame.near?.plus);
+    heatmap("minus-map",maps.minus,false,mapPeak,frame.near?.minus);
+  }
+  if(DiodePhase.mode!=="intensity"){
+    heatmap("plus-phase-map",maps.plus,false,mapPeak,frame.near?.plus,{inside:frame.phases?.plus,air:frame.near?.phases?.plus});
+    heatmap("minus-phase-map",maps.minus,false,mapPeak,frame.near?.minus,{inside:frame.phases?.minus,air:frame.near?.phases?.minus});
+  }
   heatmap("carriers-map",maps.carriers,true);
   const actual=Number($("slice-z").value),[plus,minus]=opticalSlice(frame,actual);
   const peak=Math.max(...plus,...minus,1e-30);
-  const profiles=[plus,minus].map((values,index)=>({x:values.length?(frame.axes||s.axes).x_um:[],y:values.map(v=>v/peak),color:colors[index]}));
-  chart("slice-chart",profiles,"Lateral position (μm)",plus.length||minus.length?"Intensity · teal +z / orange −z":"Field data unavailable at this position");
+  const profiles=[plus,minus].map((values,index)=>({x:values.length?(frame.axes||s.axes).x_um:[],y:values.map(v=>Number.isFinite(v)?v/peak:null),color:colors[index]}));
+  opticalSlice(frame,actual,true).forEach((values,index)=>profiles.push({
+    x:values.length?(frame.axes||s.axes).x_um:[],
+    y:values.map((v,i)=>Number.isFinite(v)&&[plus,minus][index][i]>0?v:null),
+    color:colors[index],phase:true
+  }));
+  chart("slice-chart",profiles,"Lateral position (μm)",plus.length||minus.length?"Normalized intensity":"Field data unavailable");
 }
 function drawAll(){
   if(!$("optics").hidden){globalThis.DiodeOpticsUI?.redraw();return;}
