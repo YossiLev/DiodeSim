@@ -1556,3 +1556,13 @@ performed. Refresh the browser to load the changed client.
 
 Next: user review of phase lineouts on their developed pulse/mode; previous
 physical calibration and conservation proposals remain outstanding.
+
+## Experiment Setup configuration controls — 2026-12-15
+
+Moved Download configuration, Load configuration, and Restore defaults above
+the parameter cards, after the setup notices, matching the Optics Test Bed
+layout. The existing control IDs and draft handlers are reused.
+
+Verified the HTML places one copy of each control before the fields. Client
+progress and optics model checks passed. No new issues identified. Refresh the
+browser to see the new placement.
