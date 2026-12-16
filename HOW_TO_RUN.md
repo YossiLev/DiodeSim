@@ -153,7 +153,7 @@ and disappear on replacement, new-run/load/import or server shutdown. The optica
 snapshot view. Exterior slice positions work during playback; gray marks unavailable
 fields and existing lens/reconstruction limits still apply.
 
-The updated native engine uses ABI 9. Rebuild with
+The updated native engine uses ABI 10. Rebuild with
 `.venv/bin/python -m diodesim.build_native`, restart the server, and hard-refresh
 (Ctrl+Shift+R) to load the controls.
 
@@ -172,5 +172,21 @@ is not resolved. The phase reference stays fixed during playback.
 
 Old saved intensity captures do not contain phase. Choose Current state or advance
 a complete round trip to collect it. Existing temporary movies are replaced when
-the server restarts. Native ABI 9 is required: rebuild with
+the server restarts. Native ABI 10 is required: rebuild with
 `.venv/bin/python -m diodesim.build_native`, restart and Ctrl+Shift+R.
+
+### Local diode time traces in Output diagnostics
+
+The new card has three time charts, default x = 0, +80 and −80 µm. Solid teal
+shows |E₊|²+|E₋|² at the diode's z center; dashed blue/orange show N at the
+centers of the gain/absorber. Intensity uses the left axis; N uses a fixed 0–1
+right axis. The actual nearest sampled cell positions are reported.
+
+To change positions: pause, edit the three x inputs, click **Apply probe
+positions**, and Continue for one RT. Only these diagnostic records are cleared.
+Checkpoints preserve positions and their full-resolution time records; old
+checkpoints collect fresh data. New runs use default positions. The plots show
+a full most-recent RT, independent of the three frozen snapshot moments.
+
+Rebuild the native engine for ABI 10 with `.venv/bin/python -m diodesim.build_native`,
+then restart the server and hard-refresh the browser. No new dependencies.

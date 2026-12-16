@@ -165,7 +165,7 @@ Relevant model hierarchy references from the physics discussion:
 
 ## Native CPU execution
 
-The optional `c-fftw-cpu-9` engine executes the same discrete model and time grid
+The optional `c-fftw-cpu-10` engine executes the same discrete model and time grid
 in C, using up to six OpenMP threads by default for large grids (bounded by the
 reported CPU count). FFTW3 handles transverse transforms; NumPy still refills the
 delayed arm's overlap-save caches.
@@ -206,8 +206,8 @@ updates remain enabled. This is an intentional timing experiment, not a complete
 physical free-space propagation model. Bypassing the filter also removes the
 prototype's lumped optical bandwidth constraint and can change pulse formation.
 
-Both numerical backends implement this mode. The C interface is ABI 9, backend
-`c-fftw-cpu-9`; rebuild the library after updating. The configuration is saved in
+Both numerical backends implement this mode. The C interface is ABI 10, backend
+`c-fftw-cpu-10`; rebuild the library after updating. The configuration is saved in
 checkpoints; old configurations without the field default to full arms. There is
 no conversion of an existing populated full-arm history into a delay-only run:
 choose the mode before Start new run. Mirror profiles use unchanged outgoing
@@ -635,3 +635,12 @@ versus fields/intensities, Python/C agreement, old/new checkpoint continuation,
 all diode/exterior movie phase frames, cyclic colors and low-intensity fading.
 Browser coverage includes radio modes, fade setting, persistence, phase in movies,
 responsive/large-text layout and standard workflow regression.
+
+
+Local diode diagnostic rings retain three lateral probes at every dt. Each stores
+simultaneous total center-plane intensity and gain-/absorber-center N after the
+field/carrier update, at nearest grid cells. The shared N remains the normalized
+prototype population. Total beam intensity here is |E₊|²+|E₋|², without an optical
+interference term. Changing probes while paused does not alter dynamical state.
+A single rolling RT of float32 diagnostic data is checkpointed. Plot reduction
+preserves extrema on a common time grid and is independent of the solver grid.

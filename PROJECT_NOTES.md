@@ -1637,3 +1637,96 @@ Next: user review on a developed pulse train. Other scales such as carrier chang
 relative to the pre-pulse state could be considered on request; the current map
 shows actual normalized N with a stable reference. Prior physical calibration
 and conservative carrier–photon modeling tasks remain open.
+
+## Calculation timing interval reduced to 20 RT — 2026-12-16
+
+User requested changing the sidebar wall-clock measurement from 100 to **20 round
+trips**. Worker now completes nonoverlapping 20-RT timing blocks; sidebar title
+and waiting text match. Existing measurement scope, pause/continue retention and
+reset/load behavior are unchanged. RF spectrum history remains independent.
+
+Verified: all 5 worker progress/timing tests pass with 20-RT cases, including both
+backend control paths and partial-state loading; Node client progress/timing
+checks, JS syntax and `git diff --check` pass. No C changes or rebuild required.
+Restart server and hard-refresh browser to activate; user server not touched.
+No new open issues. Next: assess calculation timing on production runs; prior
+physical modeling/calibration work remains outstanding.
+
+## Full-round-trip local diode probe charts — 2026-12-16
+
+User requested a new Output diagnostics card with three joined time plots, one
+per adjustable lateral position (defaults 0, +80, −80 µm). Confirmed via question:
+beam means **total intensity |E₊|²+|E₋|²**, not separate directional traces.
+
+Completed:
+
+- Three full-width plots in a single card at the top of Output diagnostics. Each
+  overlays beam intensity at the chip z midpoint (solid teal, left axis), shared
+  N at gain midpoint (dashed blue) and absorber midpoint (dashed orange), using a
+  separate fixed 0–1 right axis. Horizontal extent is one complete RT. Titles
+  show requested and actual sampled x; status reports actual beam/gain/SA z,
+  absolute time window, sample count and dt. Nearest represented material cells
+  are used without interpolation or stripe averaging. Narrow windows clamp the
+  default ±80 requests to window edges; explicit requests outside window rejected.
+- Pause → edit three x inputs → Apply probe positions → Continue for one RT.
+  Applying clears only probe records, preserving fields/carriers/RNGs/delays and
+  current RT. Dirty input edits survive ordinary graph refreshes until Apply.
+  New run/reset uses defaults; checkpoint load restores that file's positions.
+  Diagnostic positions are separate from physical Setup configuration JSON.
+- New `diodesim/probes.py`: float32 ring `[nt,3,3]` storing simultaneous post-step
+  total intensity/gain N/SA N at every solver dt. Full recent RT (or available
+  partial record) is retained; at partial RT the ring is a rolling RT, like the
+  output history. The sampled window is independent of frozen moments/movies.
+  `probe_start_step` prevents presenting old/missing samples after position changes
+  or old checkpoint loads. Data storage is 36 bytes/time step, <=7.2 MB at 200k
+  RT sample limit, included in core state resource checks.
+- Native C samples three cells after field/carrier updates with constant work per
+  step, no new inner-loop callbacks or lateral reductions. Reference backend
+  samples the same completed state. Physical equations and random draws unchanged.
+- Snapshot `diode_probes` transports all samples up to1800; for larger windows,
+  per-bin extrema of all three curves share selected chronological time indices
+  (200 bins, <=1202 points/plot). Full-resolution raw diagnostic record stays in
+  worker/checkpoint; plot/export snapshot values use display reduction. No probe
+  arrays in intraroundtrip scalar progress events. Existing graph revision cache
+  handles delivery at RT boundaries and while paused.
+- POST `/api/probes` with `x_um:[x1,x2,x3]` applies positions only while paused;
+  worker rejects changes during running/recording. API errors preserve old data.
+- Checkpoint adds `probe_traces` plus metadata `probes:{x_um,start_step}`; current
+  archive31 arrays, schema3/solver4 unchanged. Probe payload validation checks
+  shape/dtype/finiteness/nonnegative intensities/N bounds and time provenance.
+  Older supported files load with empty fresh probe records. Optional probe array
+  is excluded when counting historical archive layouts, including synthetic old
+  fixtures retaining independent newer diagnostic arrays.
+- **Native ABI9→10**, backend `c-fftw-cpu-10`; pointer table45 entries:43 trace
+  float32 ring,44 int64 x/z indices. Native rebuilt successfully on this computer.
+  README, MODEL, HOW_TO_RUN updated. Restart server + Ctrl+Shift+R to activate;
+  other computers must rebuild. User server/runs were not restarted or modified.
+
+Verification:
+
+- Full regression suite **130 passed in51.41s**, DIODESIM_THREADS=2, with local
+  socket permission for isolated HTTP fixtures. New tests compare every recorded
+  sample against simultaneous full fields/carriers, both orientations, Python/C
+  and substepping; verify checkpoint resume, legacy files, invalid positions,
+  unchanged physical state, correct section centers and extrema-preserving plots.
+- HTTP coverage checks probe Apply/reset/collection, invalid requests preserving
+  previous data, and physical state remaining at the same step.
+- Node slice phase, carrier map, client progress, phase colors and optics checks
+  pass. JS syntax and `git diff --check` pass.
+- Isolated headless browser passed simulation smoke, optics and movie workflows
+  plus new probe checks: three plots, edit retention, Apply, subsequent full RT,
+  unchanged simulation step on Apply, titles and mobile/large-text layouts. No JS
+  exceptions. Visually inspected `/tmp/diodesim-probes-browser.png`: three aligned
+  time plots with independent carrier scales. Logs in
+  `/tmp/diodesim-movie-20261210-uzqcxkdg`. No user server interaction.
+
+Outstanding / next steps:
+
+- User inspect plots after pulse formation; early noise may dominate intensity
+  while carrier curves change only weakly. Actual N remains normalized prototype.
+- Coarse x/z grids can put probes noticeably away from requested positions; actual
+  coordinates are shown. Refine grid for quantitative interpretation. Optional
+  interpolation/full-resolution trace export can be added if requested.
+- Probe positions currently start at defaults on a new run; checkpoints, rather
+  than physical configuration JSON, preserve diagnostic selections/history.
+- Previous physical calibration/conservation/coherent-grating proposals remain.

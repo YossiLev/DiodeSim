@@ -128,6 +128,29 @@ def main():
     assert evaluate('DiodePhase.threshold') == .05
     evaluate('document.querySelector("input[name=beam-view][value=intensity]").click()')
     assert evaluate('document.getElementById("plus-phase-card").hidden && !document.getElementById("plus-intensity-card").hidden')
+    # Local full-RT diode diagnostics: editable x probes and shared time axes.
+    evaluate('location.hash="diagnostics"')
+    wait('!document.getElementById("diagnostics").hidden')
+    assert evaluate('document.querySelectorAll("#diode-probes-card canvas").length') == 3
+    assert evaluate('state.snapshot.diode_probes.complete')
+    assert evaluate('document.getElementById("probe-title-1").textContent.includes("80")')
+    edit("probe-x-1",65)
+    evaluate('drawAll()')
+    assert evaluate('document.getElementById("probe-x-1").value') == "65"
+    evaluate('document.getElementById("apply-probes").click()')
+    wait('!busy && state.snapshot.diode_probes.samples===0')
+    assert evaluate('state.snapshot.step') == evaluate('state.snapshot.derived.roundtrip_steps*2')
+    evaluate('document.getElementById("continue").click()')
+    wait('state.status==="paused" && state.snapshot.roundtrip===3 && !busy')
+    assert evaluate('state.snapshot.diode_probes.complete')
+    assert evaluate('document.getElementById("probe-title-1").textContent.includes("65")')
+    for width in [1700,1100,390]:
+        call("Emulation.setDeviceMetricsOverride", {"width":width,"height":1200,"deviceScaleFactor":1,"mobile":False})
+        assert not evaluate('document.documentElement.scrollWidth>innerWidth+2'), width
+    call("Emulation.setDeviceMetricsOverride", {"width":1700,"height":1700,"deviceScaleFactor":1,"mobile":False})
+    evaluate('document.getElementById("diode-probes-card").scrollIntoView()')
+    screenshot=call("Page.captureScreenshot", {"format":"png"})
+    Path("/tmp/diodesim-probes-browser.png").write_bytes(base64.b64decode(screenshot["data"]))
     assert not errors, errors
     ws.close()
     print("Movie browser PASS: requested recording, auto pause, intensity/phase/both controls, phase fade/persistence, synchronized phase and intensity, peak agreement, single-step slider, playback, moment selection, responsive/large text, restore snapshots, continuation; no JS exceptions")

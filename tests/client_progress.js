@@ -19,7 +19,7 @@ const last = {step:100, fractional_roundtrip:1, time_ns:4.65};
 const responses = [
   {status:"running", snapshot_revision:"a", snapshot:first, progress:first, target_roundtrip:1},
   {status:"running", snapshot_revision:"a", progress:{step:64, fractional_roundtrip:.64, time_ns:3}, target_roundtrip:1},
-  {status:"paused", snapshot_revision:"b", snapshot:last, progress:last, target_roundtrip:1, roundtrip_timing:{seconds:12.5,start_roundtrip:0,end_roundtrip:100}}
+  {status:"paused", snapshot_revision:"b", snapshot:last, progress:last, target_roundtrip:1, roundtrip_timing:{seconds:12.5,start_roundtrip:0,end_roundtrip:20}}
 ];
 const context = vm.createContext({
   api:async path => {paths.push(path);return responses.shift();},
@@ -51,7 +51,7 @@ vm.runInContext("let state, studyState; let busy=false;"+
   assert.equal(draws, 2, "Final snapshot must redraw graphs");
   assert.equal(elements.get("sidebar-roundtrip").textContent, "1");
   assert.equal(elements.get("sidebar-timing").textContent, "12.5 s");
-  assert.match(elements.get("sidebar-timing-range").textContent, /RT 0–100/);
+  assert.match(elements.get("sidebar-timing-range").textContent, /RT 0–20/);
   assert.equal(rootAttributes.has("data-calculating"), false);
   assert.deepEqual(iconChanges, ["/favicon-calculating.svg", "/favicon.svg"]);
   assert.equal(vm.runInContext("state.snapshot.step", context), 100);

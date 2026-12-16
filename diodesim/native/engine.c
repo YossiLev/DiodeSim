@@ -36,7 +36,7 @@
 /* Linked from NumPy's sampler library; uses the existing checkpointable RNGs. */
 extern void random_standard_normal_fill(bitgen_t *, ptrdiff_t, double *);
 /* Python checks these before passing raw pointers across the ctypes boundary. */
-int diodesim_abi_version(void) {return 9;}
+int diodesim_abi_version(void) {return 10;}
 const char *diodesim_numpy_version(void) {return DIODESIM_NUMPY_VERSION;}
 extern const char fftw_version[];
 const char *diodesim_fftw_version(void) {return fftw_version;}
@@ -79,7 +79,7 @@ typedef int (*callback)(int event);
 typedef struct {
     int nx,nz,nt,threads,substeps,capture_bins,near_stride,near_slots,geometry,record_count; int64_t step;
     double dt,dz,noise,extract,dx;
-    void *a[43]; Arm arms[2]; bitgen_t *rng[2]; callback call;
+    void *a[45]; Arm arms[2]; bitgen_t *rng[2]; callback call;
 } State;
 /* Persistent arrays passed through State.a (all contiguous, double precision).
  * Diode arrays are [nz][nx], flattened as i = z*nx + x; x varies fastest.
@@ -117,6 +117,8 @@ typedef struct {
  * 40              float32 movie frames [sum(lengths)][3][nz][nx], disk mapped.
  * 41              complex64 strongest-candidate fields [capture_bins][2][nz][nx].
  * 42              float32 movie phases [sum(lengths)][2][nz][nx], disk mapped.
+ * 43              float32 point traces [nt][3][3]: total intensity, gain/SA N.
+ * 44              int64 probe indices: three x, then beam/gain/absorber z.
  */
 /* Squared envelope magnitude, not calibrated optical watts. */
 static double power(double complex z) {return creal(z)*creal(z)+cimag(z)*cimag(z);}
@@ -412,6 +414,16 @@ int diodesim_advance(State *s,int64_t steps) {
          * The worker enforces pause at a round-trip boundary; this C routine
          * otherwise advances exactly the requested step count.
          */
+        /* Three local probes, sampled after this step's field/carrier update.
+         * Constant work per time step; no lateral reductions or Python callbacks. */
+        const int64_t *probe=s->a[44];
+        float *trace=(float *)s->a[43]+(s->step%s->nt)*9;
+        for(int j=0;j<3;j++) {
+            int xprobe=probe[j], beam=probe[3]*nx+xprobe;
+            trace[3*j]=(float)(power(p[beam])+power(m[beam]));
+            trace[3*j+1]=(float)pop[probe[4]*nx+xprobe];
+            trace[3*j+2]=(float)pop[probe[5]*nx+xprobe];
+        }
         s->step++;
         /* Requested replay only: save every dt in up to three short windows.
          * Ordinary runs have record_count=0 and allocate no movie storage. */

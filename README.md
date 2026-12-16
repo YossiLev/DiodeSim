@@ -136,7 +136,7 @@ instantaneous. At 21.11 seconds/RT, 1,000 RT extrapolates to about 5.9 hours;
 1,000 RT were not run. Arm bypass itself still makes little difference.
 
 Rebuild the C library and restart the server after updating. The new backend is
-`c-fftw-cpu-9` (ABI 9). The earlier pipelined-engine timings above used the
+`c-fftw-cpu-10` (ABI 10). The earlier pipelined-engine timings above used the
 reference single-sample section scheme; the optional section-delay algorithm below
 can reduce work further. Existing checkpoint states load with an environment
 warning. Same-version checkpoint continuation remains bitwise reproducible in the
@@ -412,7 +412,7 @@ and spatial–spectral grating coupling remain unmodeled. Lateral sampling warni
 flag wavefront resolution; refine the grid/window before trusting M² or loss.
 
 Rebuild the native backend with `.venv/bin/python -m diodesim.build_native`, restart
-the server, and refresh the browser after this update. The C interface is ABI 9.
+the server, and refresh the browser after this update. The C interface is ABI 10.
 
 
 ### On-demand diode pulse animation
@@ -476,6 +476,30 @@ Current-state phase is always available. New strongest-moment captures preserve
 complex fields, and new movies preserve phase at each stored frame. Old checkpoint
 captures containing only intensity cannot supply their past phase: choose Current
 state or continue through a complete round trip. Checkpoints now retain capture
-phase; the C interface is ABI 9. Rebuild, restart the server, and hard-refresh after
+phase; the C interface is ABI 10. Rebuild, restart the server, and hard-refresh after
 updating. Phase display remains subject to the solver's spatial/temporal resolution
 and near-field reconstruction limits.
+
+
+### Local diode time traces
+
+Output diagnostics includes three full-round-trip plots at selectable lateral
+positions (defaults 0, +80, −80 μm). Each overlays total intensity |E₊|²+|E₋|²
+at the diode midpoint (solid teal, left axis) with shared carrier population N
+at the gain midpoint (dashed blue) and absorber midpoint (dashed orange), using
+a fixed 0–1 right axis. The nearest represented grid cells and their actual
+coordinates are reported; no interpolation or averaging over the stripe is used.
+
+Pause, edit the three x values and press **Apply probe positions**, then Continue
+for one complete RT. This clears only the diagnostic traces; it preserves the
+physical state and RNGs. New runs restore default probes; checkpoints preserve
+positions and partial/full records. Older checkpoints start collecting fresh.
+The charts cover the most recent calculated RT (or the available partial record),
+not the three frozen capture moments. Samples are simultaneous post-step states,
+stored at every solver dt as float32 display values. Browser transport retains
+per-bin minima/maxima on a common time axis to keep narrow pulses visible.
+
+Storage is 36 bytes per time step for all three probes, capped at 7.2 MB by the
+current 200,000-sample RT limit. Ordinary progress polls still carry no chart data.
+The C loop samples probes directly with constant work per time step. This feature
+requires native ABI 10: rebuild, restart the server and hard-refresh the browser.

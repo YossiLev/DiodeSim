@@ -12,7 +12,7 @@ import zipfile
 import numpy as np
 
 from .config import Configuration, RF_RECORD_WINDOWS, rf_sampling
-from . import native_backend, captures, nearfield
+from . import native_backend, captures, nearfield, probes
 from .arm_optics import ABCDOperator, matrices, mirror_grid
 
 SOLVER_VERSION = "traveling-wave-normalized-4"
@@ -148,7 +148,7 @@ class TravelingWaveSolver:
         self.environment = {"numpy": np.__version__, "python": platform.python_version(),
                             "backend": "numpy-cpu", "precision": "complex128/float64"}
         if self._native is not None:
-            self.environment["backend"] = "c-fftw-cpu-9"
+            self.environment["backend"] = "c-fftw-cpu-10"
             self.environment["fftw"] = self._native.diodesim_fftw_version().decode()
         self.replay_warning = None
         c = config
@@ -233,6 +233,7 @@ class TravelingWaveSolver:
         self._analysis_cache = None
         captures.initialize(self)
         nearfield.initialize(self)
+        probes.initialize(self)
 
     def _reduce_rf_window(self, power):
         """Streaming low-pass then equal-duration intensity averages, O(N).
@@ -381,6 +382,7 @@ class TravelingWaveSolver:
                 self.plus_history[head] = self.plus
                 self.minus_history[head] = self.minus
             captures.sample(self)
+            probes.sample(self)
             self.output[self.step_number % len(self.output)] = output
             self.output_power[self.step_number % len(self.output)] = np.sum(np.abs(output)**2)
             # Geometry-linked runs use full one-way maps; legacy runs use midpoint proxies.
@@ -503,6 +505,7 @@ class TravelingWaveSolver:
                          "requested_compression_gdd_ps2": compression_gdd},
             "preview": not diagnostics,
             "history": {"x": [p[0] for p in self.history], "y": [p[1] for p in self.history]},
+            "diode_probes": probes.snapshot(self),
             "diode_captures": captures.snapshot(self, selection, diagnostics),
             "near_field": nearfield.payload(self, np.abs(exterior)**2, ix, diagnostics, fields=exterior),
             "phases": {"plus": np.mod(np.angle(self.plus[selection]),2*np.pi).tolist(),
@@ -515,14 +518,15 @@ class TravelingWaveSolver:
 
     def save(self, path, *, compressed=True):
         arrays = {name: getattr(self, name) for name in
-                  ["plus", "minus", "carriers", "output", "output_power", "profiles", "profile_sums", "last_fields", "moment_sums", "moments", "plus_history", "minus_history", "rf_history", "rf_filter_history", *captures.ARRAYS, *nearfield.ARRAYS]}
+                  ["plus", "minus", "carriers", "output", "output_power", "profiles", "profile_sums", "last_fields", "moment_sums", "moments", "plus_history", "minus_history", "rf_history", "rf_filter_history", *captures.ARRAYS, *nearfield.ARRAYS, "probe_traces"]}
         metadata = {"solver": SOLVER_VERSION, "schema": 3, "config": self.config.to_dict(),
                     "environment": self.environment,
                     "step_number": self.step_number, "history": self.history, "rng": {}, "arms": {},
                     "rf_windows": self.rf_windows, "capture_events": self.capture_events,
                     "capture_roundtrip": self.capture_roundtrip, "capture_start_step": self.capture_start_step,
                     "capture_phase_roundtrip": self.capture_phase_roundtrip, "capture_phase_start_step": self.capture_phase_start_step,
-                    "near_start_step": self.near_start_step}
+                    "near_start_step": self.near_start_step,
+                    "probes": {"x_um": self.probe_x_um, "start_step": self.probe_start_step}}
         for name in ["initial", "plus", "minus"]:
             metadata["rng"][name] = getattr(self, "rng_"+name).bit_generator.state
         for name in ["left", "right"]:
@@ -545,7 +549,9 @@ class TravelingWaveSolver:
         with zipfile.ZipFile(path) as archive:
             if sum(i.file_size for i in archive.infolist()) > 900_000_000:
                 raise ValueError("Checkpoint is too large")
-            if len(archive.infolist()) not in (14, 17, 19, 20, 21, 25, 27, 28, 29, 30):
+            # Probe records are optional across all supported historical layouts.
+            base_count = len(archive.infolist()) - int("probe_traces.npy" in archive.namelist())
+            if base_count not in (14, 17, 19, 20, 21, 25, 27, 28, 29, 30):
                 raise ValueError("Unexpected checkpoint structure")
         with np.load(path, allow_pickle=False) as data:
             meta = json.loads(str(data["metadata"]))
@@ -630,4 +636,5 @@ class TravelingWaveSolver:
                         raise ValueError("Invalid arm cache index")
                     arm.cache[:] = cache
                     arm.cache_index = index
+            probes.restore(solver, data, meta)
             return solver

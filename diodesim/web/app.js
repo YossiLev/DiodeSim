@@ -112,9 +112,9 @@ function canvasContext(canvas) {
   const ctx=canvas.getContext("2d");ctx.scale(ratio,ratio);return {ctx,w:rect.width,h:rect.height};
 }
 function chart(id, series, xlabel, ylabel="Normalized value", bounds=null, xGrid=null) {
-  const canvas=$(id),p=canvasContext(canvas);if(!p)return;const {ctx,w,h}=p,l=62*textScale,r=(series.some(a=>a.phase)?52:18)*textScale,t=28*textScale,b=44*textScale;
+  const canvas=$(id),p=canvasContext(canvas);if(!p)return;const {ctx,w,h}=p,l=62*textScale,r=(series.some(a=>a.phase||a.carrier)?52:18)*textScale,t=28*textScale,b=44*textScale;
   let xmin=Infinity,xmax=-Infinity,ymin=Infinity,ymax=-Infinity;
-  for(const a of series){for(const v of a.x||[]){if(Number.isFinite(v)){xmin=Math.min(xmin,v);xmax=Math.max(xmax,v);}}if(!a.phase)for(const v of a.y||[]){if(Number.isFinite(v)){ymin=Math.min(ymin,v);ymax=Math.max(ymax,v);}}}
+  for(const a of series){for(const v of a.x||[]){if(Number.isFinite(v)){xmin=Math.min(xmin,v);xmax=Math.max(xmax,v);}}if(!a.phase&&!a.carrier)for(const v of a.y||[]){if(Number.isFinite(v)){ymin=Math.min(ymin,v);ymax=Math.max(ymax,v);}}}
   if(bounds) [xmin,xmax,ymin,ymax]=bounds;
   const hasRange=Number.isFinite(xmin)&&xmin<xmax;
   if(!Number.isFinite(xmin)){xmin=0;xmax=1;ymin=0;ymax=1;}if(xmin===xmax)xmax=xmin+1;
@@ -125,7 +125,7 @@ function chart(id, series, xlabel, ylabel="Normalized value", bounds=null, xGrid
     const y=t+(h-t-b)*i/4;
     ctx.beginPath();ctx.moveTo(l,y);ctx.lineTo(w-r,y);ctx.stroke();
     ctx.textAlign="right";ctx.fillText(fmt(ymax-(ymax-ymin)*i/4,2),l-9,y+3);
-    if(series.some(a=>a.phase)){ctx.textAlign="left";ctx.fillText(["2π","3π/2","π","π/2","0"][i],w-r+7,y+3);}
+    if(series.some(a=>a.phase||a.carrier)){ctx.textAlign="left";ctx.fillText(series.some(a=>a.phase)?["2π","3π/2","π","π/2","0"][i]:fmt(1-i/4,2),w-r+7,y+3);}
   }
   const plotWidth=w-l-r;
   const ticks=xGrid?(hasRange?xGrid(xmin,xmax,plotWidth):[]):Array.from({length:5},(_,i)=>{
@@ -139,14 +139,14 @@ function chart(id, series, xlabel, ylabel="Normalized value", bounds=null, xGrid
     ctx.fillText(label,x,h-25*textScale);
   }
   ctx.fillStyle="#617c89";ctx.textAlign="left";ctx.fillText(ylabel,l,14*textScale);ctx.textAlign="center";ctx.fillText(xlabel,l+(w-l-r)/2,h-7*textScale);
-  if(series.some(a=>a.phase)){ctx.textAlign="right";ctx.fillText("Phase (rad)",w-5,14*textScale);}
+  if(series.some(a=>a.phase||a.carrier)){ctx.textAlign="right";ctx.fillText(series.some(a=>a.phase)?"Phase (rad)":"Carrier N",w-5,14*textScale);}
   ctx.save();ctx.beginPath();ctx.rect(l,t,w-l-r,h-t-b);ctx.clip();
   series.forEach((a,index)=>{
-    ctx.strokeStyle=a.color||colors[index%3];ctx.lineWidth=1.7;ctx.setLineDash(a.phase?[6,4]:[]);ctx.beginPath();let started=false;
+    ctx.strokeStyle=a.color||colors[index%3];ctx.lineWidth=1.7;ctx.setLineDash(a.phase||a.carrier?[6,4]:[]);ctx.beginPath();let started=false;
     for(let i=0;i<(a.x||[]).length;i++){
       if(!Number.isFinite(a.y[i])){started=false;continue;}
       const x=l+(a.x[i]-xmin)/(xmax-xmin)*(w-l-r);
-      const y=t+(a.phase?1-a.y[i]/(2*Math.PI):(ymax-a.y[i])/(ymax-ymin))*(h-t-b);
+      const y=t+((a.phase||a.carrier)?1-a.y[i]/(a.phase?2*Math.PI:1):(ymax-a.y[i])/(ymax-ymin))*(h-t-b);
       // Wrapped phase has a seam; do not draw a false jump across the plot.
       if(a.phase&&i>0&&Math.abs(a.y[i]-a.y[i-1])>Math.PI)started=false;
       if(started)ctx.lineTo(x,y);else{ctx.moveTo(x,y);started=true;}
@@ -304,12 +304,29 @@ function drawDiode(){
   }));
   chart("slice-chart",profiles,"Lateral position (μm)",plus.length||minus.length?"Normalized intensity":"Field data unavailable");
 }
+function drawDiodeProbes(){
+  const data=state.snapshot.diode_probes;
+  if(!data)return;
+  $("probe-status").textContent=`${data.complete?"Full round trip":"Collecting a full round trip"} · ${fmt(data.start_time_ns,4)}–${fmt(data.end_time_ns,4)} ns absolute time · ${data.samples.toLocaleString()} samples at Δt ${fmt(data.dt_ps,5)} ps. Beam z=${fmt(data.z_mm[0],4)} mm; gain z=${fmt(data.z_mm[1],4)} mm; absorber z=${fmt(data.z_mm[2],4)} mm. Display reduction preserves curve extrema; collection retains every time step.`;
+  data.plots.forEach((plot,i)=>{
+    $("probe-title-"+i).textContent=`x = ${fmt(plot.requested_x_um,2)} μm · sampled cell x = ${fmt(plot.actual_x_um,3)} μm`;
+    const input=$("probe-x-"+i);
+    if(!input.dataset.edited&&document.activeElement!==input)input.value=plot.requested_x_um;
+    const peak=Math.max(...plot.beam,1e-30);
+    chart("probe-chart-"+i,[
+      {x:plot.x,y:plot.beam,color:colors[0]},
+      {x:plot.x,y:plot.gain,color:colors[2],carrier:true},
+      {x:plot.x,y:plot.absorber,color:colors[1],carrier:true}
+    ],"Time within sampled round trip (ns)","Beam intensity (a.u.)",[0,data.roundtrip_ns,0,peak]);
+  });
+}
 function drawAll(){
   if(!$("optics").hidden){globalThis.DiodeOpticsUI?.redraw();return;}
   if(!state?.snapshot)return;const s=state.snapshot;
   chart("train-chart",[s.train],"Time within cavity window (ns)","Output power (a.u.)");chart("history-chart",[s.history],"Completed round trips","Energy (a.u.)");chart("pulse-chart",[s.pulse],"Local time from strongest peak (ps)");
   drawDiode();
   drawOpticalSpectrum();
+  drawDiodeProbes();
   chart("rf-chart",[s.rf],"Frequency (GHz)","Relative power (dB)",[0,1,-120,0]);chart("compression-chart",[s.pulse,s.compressed],"Local time (ps)","Teal: output · orange: compressed");chart("ac-chart",[s.autocorrelation],"Delay (ps)","Normalized autocorrelation");
   const channel=s.channels[$("observation").value];chart("spatial-chart",[channel],channel.unit==="mrad"?"Lateral angle (mrad)":"Lateral position (μm)");
   if(studyState){const done=(studyState.completed||[]).filter(j=>j.run);chart("sweep-chart",[{x:done.map(j=>j.value),y:done.map(j=>j.run.metrics.output_energy_au)}],studyState.plan?.parameter||"Parameter","Output energy (a.u.)");}
@@ -319,12 +336,12 @@ function renderProgress(){
   const p=state?.progress||state?.snapshot;if(!p)return;
   $("sidebar-roundtrip").textContent=fmt(p.fractional_roundtrip,3);
   const timing=state.roundtrip_timing;
-  $("sidebar-timing").textContent=timing?`${fmt(timing.seconds,2)} s`:"Waiting for 100 round trips";
+  $("sidebar-timing").textContent=timing?`${fmt(timing.seconds,2)} s`:"Waiting for 20 round trips";
   $("sidebar-timing-range").textContent=(timing?`RT ${fmt(timing.start_roundtrip,0)}–${fmt(timing.end_roundtrip,0)}. `:"")+"Live calculation wall time; excludes pauses, chart generation and recording replay.";
   $("run-status").textContent=state.status;$("run-position").textContent=`RT ${fmt(p.fractional_roundtrip,3)} · ${fmt(p.time_ns,3)} ns`;
   $("run-target").textContent=state.status==="running"?`Automatic pause at RT ${fmt(state.target_roundtrip,0)} · Pause requests next round-trip boundary`:"Paused state is preserved. Continue advances the requested additional round trips.";
   $("progress").value=state.status==="running"?p.fractional_roundtrip/Math.max(state.target_roundtrip,1):(p.step>0?1:0);
-  for(const id of ["new-run","continue","checkpoint","load-checkpoint","import-checkpoint"] )$(id).disabled=["running","recording"].includes(state.status)||busy;
+  for(const id of ["new-run","continue","checkpoint","load-checkpoint","import-checkpoint","apply-probes"] )$(id).disabled=["running","recording"].includes(state.status)||busy;
   $("pause").disabled=state.status!=="running"||busy;
   $("analyze").disabled=["running","recording"].includes(state.status)||busy;
   $("export-traces").disabled=["running","recording"].includes(state.status)||busy;
@@ -421,6 +438,14 @@ bind("save-config",async()=>{const v=await api("/api/validate",{config:readDraft
 $("import-config").onchange=e=>action(async()=>{const f=e.target.files[0];if(!f)return;const config=JSON.parse(await f.text());const v=await api("/api/validate",{config});draft=v.config;buildForm();showEstimate(v.derived);message("Configuration loaded as a draft. Start new run to apply it.");e.target.value="";});
 bind("unlink-geometry",async()=>{draft.optics_geometry=null;buildForm();message("Legacy arm model selected for the next new run. Existing state is unchanged.");});
 bind("reset-draft",async()=>{draft={...defaults};buildForm();message("Draft restored to defaults. Current run is unchanged.");});
+for(let i=0;i<3;i++)$("probe-x-"+i).oninput=()=>{$("probe-x-"+i).dataset.edited="true";};
+bind("apply-probes",async()=>{
+  const inputs=Array.from({length:3},(_,i)=>$("probe-x-"+i));
+  if(inputs.some(input=>!input.value.trim()))throw Error("Enter all three x positions.");
+  await api("/api/probes",{x_um:inputs.map(input=>Number(input.value))});
+  inputs.forEach(input=>delete input.dataset.edited);
+  message("Probe positions applied. Continue for one round trip to collect their traces; the physical state is preserved.");
+});
 bind("analyze",analyze);$("m2").onchange=()=>action(analyze);
 $("spectrum-axis").onchange=drawOpticalSpectrum;
 $("diode-moment").onchange=()=>{globalThis.DiodeMovie?.exit(false);diodeMoment=$("diode-moment").value;drawAll();};

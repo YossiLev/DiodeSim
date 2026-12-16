@@ -197,3 +197,24 @@ def test_record_during_run_selects_following_complete_roundtrip(service):
     assert 2 <= ready["recording"]["roundtrip"] < 100
     assert ready["recording"]["end_step"] == ready["snapshot"]["step"]
     assert ready["recording"]["start_step"]+c.roundtrip_steps == ready["snapshot"]["step"]
+
+
+def test_local_diode_probes_api(service):
+    c = Configuration.from_dict({"nx": 16, "nz": 20}).to_dict()
+    service('/api/reset', {'config': c})
+    service('/api/probes', {'x_um': [0, 60, -70]})
+    initial = service('/api/state')['snapshot']['diode_probes']
+    assert initial['samples'] == 0
+    assert [p['requested_x_um'] for p in initial['plots']] == [0, 60, -70]
+    service('/api/advance', {'roundtrips': 1})
+    state = wait_for(service, '/api/state', lambda s: s['status'] == 'paused' and s['snapshot']['roundtrip'] == 1)
+    trace = state['snapshot']['diode_probes']
+    assert trace['complete'] and trace['samples'] == state['snapshot']['derived']['roundtrip_steps']
+    assert all(len(p['x']) == len(p['beam']) == len(p['gain']) == len(p['absorber']) for p in trace['plots'])
+    before = state['snapshot']['step']
+    with pytest.raises(urllib.error.HTTPError):
+        service('/api/probes', {'x_um': [0, 1, 1e9]})
+    assert service('/api/state')['snapshot']['diode_probes'] == trace
+    service('/api/probes', {'x_um': [0, 80, -80]})
+    changed = service('/api/state')['snapshot']
+    assert changed['step'] == before and changed['diode_probes']['samples'] == 0

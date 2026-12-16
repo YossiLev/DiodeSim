@@ -10,13 +10,14 @@ import threading
 import time
 import uuid
 
+from . import probes
 from .animation import Recording
 from .config import Configuration
 from .solver import TravelingWaveSolver
 
 
 class RoundtripTiming:
-    """Wall time in live solver calls, published in nonoverlapping 100-RT blocks."""
+    """Wall time in live solver calls, published in nonoverlapping 20-RT blocks."""
 
     def __init__(self, step, roundtrip_steps):
         self.n = roundtrip_steps
@@ -29,7 +30,7 @@ class RoundtripTiming:
         if start_step < self.start:
             return
         self.seconds += seconds
-        if end_step - self.start == 100 * self.n:
+        if end_step - self.start == 20 * self.n:
             self.last = {"seconds": self.seconds,
                          "start_roundtrip": self.start // self.n,
                          "end_roundtrip": end_step // self.n}
@@ -147,6 +148,10 @@ def run_worker(commands, events, config, directory, recording_directory=None):
                 if status == "running":
                     raise ValueError("Pause before saving a checkpoint")
                 result = _write_checkpoint(solver, directory, payload.get("label", "Saved run"))
+            elif action == "probes":
+                if status == "running":
+                    raise ValueError("Pause before changing diagnostic probe positions")
+                probes.initialize(solver, payload.get("x_um", []))
             elif action == "analyze":
                 new_m2 = payload.get("m2", False)
                 new_compression = float(payload.get("compression_gdd_ps2", 0))

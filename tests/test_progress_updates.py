@@ -10,7 +10,7 @@ from diodesim import worker
 
 
 @pytest.mark.parametrize("native", [False, True])
-@pytest.mark.parametrize("roundtrips", [2, 101])
+@pytest.mark.parametrize("roundtrips", [2, 21])
 def test_no_snapshot_work_or_graph_data_inside_roundtrip(monkeypatch, tmp_path, native, roundtrips):
     commands = queue.Queue()
     sent, snapshots = [], []
@@ -61,24 +61,24 @@ def test_no_snapshot_work_or_graph_data_inside_roundtrip(monkeypatch, tmp_path, 
     assert graphs[1]["status"] == "running"
 
     timing = graphs[-1]["roundtrip_timing"]
-    if roundtrips < 100:
+    if roundtrips < 20:
         assert timing is None
     else:
         assert timing["seconds"] > 0
-        assert (timing["start_roundtrip"], timing["end_roundtrip"]) == (0, 100)
+        assert (timing["start_roundtrip"], timing["end_roundtrip"]) == (0, 20)
 
 
 def test_timing_blocks_and_partial_resume():
     timing = worker.RoundtripTiming(15, 10)
     timing.add(15, 20, 999)  # Discard a loaded partial RT.
-    for step in range(20, 1020, 5):
+    for step in range(20, 220, 5):
         timing.add(step, step+5, .25)
-    assert timing.last == {"seconds": 50, "start_roundtrip": 2, "end_roundtrip": 102}
+    assert timing.last == {"seconds": 10, "start_roundtrip": 2, "end_roundtrip": 22}
     first = timing.last.copy()
-    timing.add(1020, 1030, 3)
-    assert timing.last == first  # Stable until a further 100 RT complete.
+    timing.add(220, 230, 3)
+    assert timing.last == first  # Stable until a further 20 RT complete.
     # Pause durations are never supplied to add; calculation resumes the block.
-    for step in range(1030, 2020, 10):
+    for step in range(230, 420, 10):
         timing.add(step, step+10, 1)
-    assert timing.last == {"seconds": 102, "start_roundtrip": 102, "end_roundtrip": 202}
-    assert worker.RoundtripTiming(2020, 10).last is None
+    assert timing.last == {"seconds": 22, "start_roundtrip": 22, "end_roundtrip": 42}
+    assert worker.RoundtripTiming(420, 10).last is None

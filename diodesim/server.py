@@ -191,7 +191,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/reset":
                 c = Configuration.from_dict(payload.get("config", {}))
                 return self.json(self.app.run.send("reset", {"config": c.to_dict()}))
-            if path in ("/api/advance", "/api/pause", "/api/checkpoint", "/api/analyze", "/api/record"):
+            if path in ("/api/advance", "/api/pause", "/api/checkpoint", "/api/analyze", "/api/record", "/api/probes"):
                 if "label" in payload and not isinstance(payload["label"], str):
                     raise ValueError("Checkpoint label must be text")
                 return self.json(self.app.run.send(path.rsplit("/", 1)[-1], payload))
