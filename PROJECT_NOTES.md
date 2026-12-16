@@ -1,6 +1,6 @@
 # DiodeSim — project and physics handoff
 
-Last updated: 2026-12-14 (Asia/Jerusalem).
+Last updated: 2026-12-16 (Asia/Jerusalem).
 
 ## Purpose and current stage
 
@@ -1566,3 +1566,74 @@ layout. The existing control IDs and draft handlers are reused.
 Verified the HTML places one copy of each control before the fields. Client
 progress and optics model checks passed. No new issues identified. Refresh the
 browser to see the new placement.
+
+
+## Sidebar round trips and 100-round-trip calculation timing — 2026-12-16
+
+Completed: below all existing navigation-pane information, show the live fractional
+round-trip count and the wall-clock seconds used to calculate the last completed
+nonoverlapping block of 100 round trips. The displayed duration stays unchanged
+until another 100 complete; before the first block it says “Waiting for 100 round
+trips”. The block's start/end RT numbers are displayed. Statistics remain visible
+in the narrow-screen layout as well as the sticky desktop sidebar.
+
+Worker `RoundtripTiming` accumulates `perf_counter` durations around live solver
+advance calls, including scheduler delays and in-call progress servicing. It
+excludes paused time, separate chart/snapshot generation, recording seeding/replay,
+and checkpoint I/O outside solver calls. Pause/Continue retains partial measured
+blocks. Reset/load/import resets performance history (not stored in checkpoints).
+A loaded partial RT is skipped so only whole newly calculated RTs are measured.
+Each advance is currently capped at an RT boundary, preserving exact 100-RT blocks.
+If future work batches multiple RTs per worker call, update the timing boundary
+handling accordingly. Timing does not measure end-to-end UI/diagnostic overhead.
+
+API `roundtrip_timing` is null or a small seconds/start_roundtrip/end_roundtrip
+object. Scalar progress events remain free of graphics; no extra solver arrays,
+per-cell work, C changes or native rebuild. Client updates counters through the
+existing progress renderer, also while viewing Optics. User server not restarted.
+Restart server and hard-refresh browser to activate the changes.
+
+Verification: 13 tests passed across `tests/test_server.py` and
+`tests/test_progress_updates.py`, including both backend control-flow paths,
+100-RT publication cadence, stable partial-block values and partial-load handling.
+HTTP tests used isolated local sockets. `node tests/client_progress.js` verifies
+sidebar counter/timing rendering and that scalar polls do not redraw plots.
+JavaScript syntax and `git diff --check` pass.
+
+Next: review timing on the user's production grid. Existing physical calibration,
+carrier–photon conservation and coherent-grating proposals remain outstanding.
+
+## Aligned carrier-population image — 2026-12-16
+
+User requested a separate N image below the optical intensity/phase maps, with
+matching dimensions/alignment, visible in frozen snapshots and animation, but
+populated only inside the diode.
+
+Existing captures already retain shared carriers per material cell alongside both
+beams, and requested movies record N at every selected time step (float32 display
+frames); no new recording or solver allocation is required. Updated the existing
+carrier card, rather than duplicating it: “Carrier population N”, below both
+optical rows, same canvas size and matching x/z coordinates. In the extended
+beam view the chip occupies the center third, facets and gain/absorber boundary
+align exactly, and the two air regions are blank. Legacy views without surrounding
+fields retain matching chip-only coordinates. Snapshot preview sampling still
+follows the optical maps; movies retain every diode-grid cell.
+
+N uses a fixed 0–1 sequential pale-to-dark-teal scale, independent of optical
+normalization/fixed-scale settings and map intensity/phase radio selection. It is
+the current normalized shared population, not calibrated charge density or the
+proposed signed transparency-referenced density. Frozen/current/selected moments
+and animation all reuse their synchronized `maps.carriers`. No C/backend/API or
+physics changes; refresh browser, no server restart or C rebuild required.
+
+Verification: `node tests/carrier_map.js` checks exact optical/carrier image
+bounds, aligned facets/material boundary, absence of exterior carrier painting,
+fixed N scale and placement below phase cards. Existing slice/client progress
+Node tests pass. All 7 animation tests pass, including recorded cell populations
+matching original states in both backends. JS syntax and `git diff --check` pass.
+User server and ongoing runs untouched.
+
+Next: user review on a developed pulse train. Other scales such as carrier change
+relative to the pre-pulse state could be considered on request; the current map
+shows actual normalized N with a stable reference. Prior physical calibration
+and conservative carrier–photon modeling tasks remain open.

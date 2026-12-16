@@ -213,14 +213,14 @@ function paintMapBand(ctx,data,nx,peak,x,y,width,height,phases=null,phaseMode=fa
   }
   bc.putImageData(img,0,0);ctx.drawImage(buffer,x,y,width,height);
 }
-function heatmap(id,data,carrier=false,opticalPeak=null,near=null,phase=null){
+function heatmap(id,data,carrier=false,opticalPeak=null,near=null,phase=null,surround=!!near){
   const p=canvasContext($(id));if(!p||!data?.length||!state?.snapshot)return;
   const {ctx,w,h}=p,s=state.snapshot,l=55*textScale,t=28*textScale,b=42*textScale,r=22*textScale;
   const length=s.config.gain_length_mm+s.config.absorber_length_mm, width=w-l-r, height=h-t-b;
-  const xAt=z=>l+width*(near?(z+length)/(3*length):z/length);
+  const xAt=z=>l+width*(surround?(z+length)/(3*length):z/length);
   const peak=carrier?1:fixedMapPeak||opticalPeak||matrixPeak(data), nx=data[0].length;
   ctx.clearRect(0,0,w,h);ctx.imageSmoothingEnabled=false;
-  ctx.fillStyle="#dce0e3";ctx.fillRect(l,t,width,height);
+  ctx.fillStyle=carrier?"#f3f6f7":"#dce0e3";ctx.fillRect(l,t,width,height);
   paintMapBand(ctx,data,nx,peak,xAt(0),t,xAt(length)-xAt(0),height,phase?.inside,!!phase);
   if(near){
     const mid=near.length/2;
@@ -228,18 +228,18 @@ function heatmap(id,data,carrier=false,opticalPeak=null,near=null,phase=null){
     paintMapBand(ctx,near.slice(mid),nx,peak,xAt(length),t,xAt(2*length)-xAt(length),height,phase?.air?.slice(mid),!!phase);
   }
   ctx.font=`${10*textScale}px system-ui`;ctx.fillStyle="#617c89";ctx.textAlign="center";
-  const ticks=near?[-length,0,length,2*length]:[0,length/4,length/2,3*length/4,length];
+  const ticks=surround?[-length,0,length,2*length]:[0,length/4,length/2,3*length/4,length];
   for(const tick of ticks)ctx.fillText(fmt(tick,2),xAt(tick),h-23*textScale);
   ctx.fillText("z from left facet (mm) → right",(w+l-r)/2,h-6*textScale);
   ctx.textAlign="left";ctx.fillText("x (μm)",5,13*textScale);ctx.textAlign="right";ctx.fillText(fmt(s.config.window_width_um/2,0),l-5,t+4);ctx.fillText("0",l-5,(h+t-b)/2);ctx.fillText(fmt(-s.config.window_width_um/2,0),l-5,h-b);
-  if(near){
+  if(surround){
     ctx.strokeStyle="#617c89";ctx.beginPath();
     for(const facet of [0,length]){ctx.moveTo(xAt(facet),t);ctx.lineTo(xAt(facet),h-b);}
     ctx.stroke();
   }
   const boundary=s.config.orientation==="absorber_right"?s.config.gain_length_mm:s.config.absorber_length_mm;
   ctx.strokeStyle="#c16e36";ctx.setLineDash([4,4]);ctx.beginPath();ctx.moveTo(xAt(boundary),t);ctx.lineTo(xAt(boundary),h-b);ctx.stroke();ctx.setLineDash([]);
-  ctx.textAlign="right";ctx.fillText(phase?"Envelope phase · 0–2π":`max ${fmt(peak)}`,w-r,14*textScale);
+  ctx.textAlign="right";ctx.fillText(carrier?"N · fixed scale 0–1":phase?"Envelope phase · 0–2π":`max ${fmt(peak)}`,w-r,14*textScale);
 }
 function selectedDiodeFrame() {
   if(globalThis.DiodeMovie?.frame)return globalThis.DiodeMovie.frame;
@@ -293,7 +293,7 @@ function drawDiode(){
     heatmap("plus-phase-map",maps.plus,false,mapPeak,frame.near?.plus,{inside:frame.phases?.plus,air:frame.near?.phases?.plus});
     heatmap("minus-phase-map",maps.minus,false,mapPeak,frame.near?.minus,{inside:frame.phases?.minus,air:frame.near?.phases?.minus});
   }
-  heatmap("carriers-map",maps.carriers,true);
+  heatmap("carriers-map",maps.carriers,true,null,null,null,!!frame.near);
   const actual=Number($("slice-z").value),[plus,minus]=opticalSlice(frame,actual);
   const peak=Math.max(...plus,...minus,1e-30);
   const profiles=[plus,minus].map((values,index)=>({x:values.length?(frame.axes||s.axes).x_um:[],y:values.map(v=>Number.isFinite(v)?v/peak:null),color:colors[index]}));
@@ -317,6 +317,10 @@ function drawAll(){
 }
 function renderProgress(){
   const p=state?.progress||state?.snapshot;if(!p)return;
+  $("sidebar-roundtrip").textContent=fmt(p.fractional_roundtrip,3);
+  const timing=state.roundtrip_timing;
+  $("sidebar-timing").textContent=timing?`${fmt(timing.seconds,2)} s`:"Waiting for 100 round trips";
+  $("sidebar-timing-range").textContent=(timing?`RT ${fmt(timing.start_roundtrip,0)}–${fmt(timing.end_roundtrip,0)}. `:"")+"Live calculation wall time; excludes pauses, chart generation and recording replay.";
   $("run-status").textContent=state.status;$("run-position").textContent=`RT ${fmt(p.fractional_roundtrip,3)} · ${fmt(p.time_ns,3)} ns`;
   $("run-target").textContent=state.status==="running"?`Automatic pause at RT ${fmt(state.target_roundtrip,0)} · Pause requests next round-trip boundary`:"Paused state is preserved. Continue advances the requested additional round trips.";
   $("progress").value=state.status==="running"?p.fractional_roundtrip/Math.max(state.target_roundtrip,1):(p.step>0?1:0);

@@ -19,13 +19,13 @@ const last = {step:100, fractional_roundtrip:1, time_ns:4.65};
 const responses = [
   {status:"running", snapshot_revision:"a", snapshot:first, progress:first, target_roundtrip:1},
   {status:"running", snapshot_revision:"a", progress:{step:64, fractional_roundtrip:.64, time_ns:3}, target_roundtrip:1},
-  {status:"paused", snapshot_revision:"b", snapshot:last, progress:last, target_roundtrip:1}
+  {status:"paused", snapshot_revision:"b", snapshot:last, progress:last, target_roundtrip:1, roundtrip_timing:{seconds:12.5,start_roundtrip:0,end_roundtrip:100}}
 ];
 const context = vm.createContext({
   api:async path => {paths.push(path);return responses.shift();},
   $:id => {if(!elements.has(id))elements.set(id, {});return elements.get(id);},
   fmt:value => String(value), message:() => {},
-  render:() => {draws++;}, encodeURIComponent,
+  render:() => {draws++;vm.runInContext("renderProgress()", context);}, encodeURIComponent,
   document: {documentElement: {toggleAttribute(name, on) {
     if (on) rootAttributes.add(name);
     else rootAttributes.delete(name);
@@ -37,6 +37,8 @@ vm.runInContext("let state, studyState; let busy=false;"+
 (async () => {
   await vm.runInContext("refreshState()", context);
   assert.equal(draws, 1);
+  assert.match(elements.get("sidebar-roundtrip").textContent, /0/);
+  assert.match(elements.get("sidebar-timing").textContent, /Waiting/);
   assert.equal(rootAttributes.has("data-calculating"), true);
   assert.equal(iconPath, "/favicon-calculating.svg");
   await vm.runInContext("refreshState()", context);
@@ -47,6 +49,9 @@ vm.runInContext("let state, studyState; let busy=false;"+
   assert.match(elements.get("run-position").textContent, /RT 0.64.*3 ns/);
   await vm.runInContext("refreshState()", context);
   assert.equal(draws, 2, "Final snapshot must redraw graphs");
+  assert.equal(elements.get("sidebar-roundtrip").textContent, "1");
+  assert.equal(elements.get("sidebar-timing").textContent, "12.5 s");
+  assert.match(elements.get("sidebar-timing-range").textContent, /RT 0–100/);
   assert.equal(rootAttributes.has("data-calculating"), false);
   assert.deepEqual(iconChanges, ["/favicon-calculating.svg", "/favicon.svg"]);
   assert.equal(vm.runInContext("state.snapshot.step", context), 100);

@@ -15,6 +15,28 @@ from .config import Configuration
 from .solver import TravelingWaveSolver
 
 
+class RoundtripTiming:
+    """Wall time in live solver calls, published in nonoverlapping 100-RT blocks."""
+
+    def __init__(self, step, roundtrip_steps):
+        self.n = roundtrip_steps
+        self.start = math.ceil(step / self.n) * self.n
+        self.seconds = 0.0
+        self.last = None
+
+    def add(self, start_step, end_step, seconds):
+        # A loaded partial round trip is not a full measured round trip.
+        if start_step < self.start:
+            return
+        self.seconds += seconds
+        if end_step - self.start == 100 * self.n:
+            self.last = {"seconds": self.seconds,
+                         "start_roundtrip": self.start // self.n,
+                         "end_roundtrip": end_step // self.n}
+            self.start = end_step
+            self.seconds = 0.0
+
+
 def _write_checkpoint(solver, directory, label):
     ident = uuid.uuid4().hex
     path = Path(directory) / (ident + ".npz")
@@ -37,12 +59,14 @@ def run_worker(commands, events, config, directory, recording_directory=None):
     last_publish = 0.0
     recording = None
     record_pending = False
+    timing = RoundtripTiming(solver.step_number, solver.config.roundtrip_steps)
 
     def publish(*, graphics=False):
         nonlocal last_publish
         n = solver.config.roundtrip_steps
         event = {"kind": "state" if graphics or status not in ("running", "recording") else "progress",
                  "status": status, "target_roundtrip": target/n,
+                 "roundtrip_timing": timing.last,
                  "progress": {"step": solver.step_number,
                               "roundtrip": solver.step_number//n,
                               "fractional_roundtrip": solver.step_number/n,
@@ -60,7 +84,7 @@ def run_worker(commands, events, config, directory, recording_directory=None):
         last_publish = time.monotonic()
 
     def handle(message):
-        nonlocal solver, status, target, m2, compression, recording, record_pending
+        nonlocal solver, status, target, m2, compression, recording, record_pending, timing
         ident, action, payload = message
         try:
             result = {}
@@ -112,6 +136,7 @@ def run_worker(commands, events, config, directory, recording_directory=None):
                 else:
                     replacement = TravelingWaveSolver.load(payload["path"])
                 solver = replacement
+                timing = RoundtripTiming(solver.step_number, solver.config.roundtrip_steps)
                 if recording:
                     recording.close()
                 recording, record_pending = None, False
@@ -185,10 +210,12 @@ def run_worker(commands, events, config, directory, recording_directory=None):
                         recording.seed(solver)
                         target = recording.end
                     boundary = n-solver.step_number % n
+                    start_step, started = solver.step_number, time.perf_counter()
                     if solver._native is not None and boundary == n:
                         solver.advance_roundtrips(n_roundtrips=1, progress=progress)
                     else:
                         solver.advance(min(64, target-solver.step_number, boundary))
+                    timing.add(start_step, solver.step_number, time.perf_counter()-started)
                     if record_pending and recording.start is not None and solver.step_number >= recording.end:
                         # Live state stays here. Only an isolated replay computes the movie.
                         status = "recording"
