@@ -17,7 +17,6 @@ v display current counts on navigation pane
 - show best three points on the roundtrip
 - on chart show point coordinates on mouse hover, distance on mouse down
 
-
 ## Operation
 
 linux
