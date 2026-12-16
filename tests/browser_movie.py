@@ -151,6 +151,20 @@ def main():
     evaluate('document.getElementById("diode-probes-card").scrollIntoView()')
     screenshot=call("Page.captureScreenshot", {"format":"png"})
     Path("/tmp/diodesim-probes-browser.png").write_bytes(base64.b64decode(screenshot["data"]))
+    # End-mirror selection overlays a phase-sensitive external Fourier screen.
+    for side in ("left", "right"):
+        edit("observation",side+"_mirror","change")
+        assert not evaluate('document.getElementById("mirror-screen-legend").hidden')
+        assert evaluate('document.getElementById("mirror-screen-legend").textContent.includes("10 cm")')
+        overlay=evaluate('(()=>{const original=chart;let curves;chart=(id,series,...args)=>{if(id==="spatial-chart")curves=series;original(id,series,...args);};try{drawAll();}finally{chart=original;}return curves;})()')
+        assert len(overlay) == 2 and overlay[1]['dashed']
+        assert max(overlay[1]['y']) == 1
+        assert overlay[1]['unit'] == "μm"
+    evaluate('document.getElementById("mirror-description").scrollIntoView()')
+    screenshot=call("Page.captureScreenshot", {"format":"png"})
+    Path("/tmp/diodesim-mirror-screen-browser.png").write_bytes(base64.b64decode(screenshot["data"]))
+    edit("observation","left_in","change")
+    assert evaluate('document.getElementById("mirror-screen-legend").hidden')
     assert not errors, errors
     ws.close()
     print("Movie browser PASS: requested recording, auto pause, intensity/phase/both controls, phase fade/persistence, synchronized phase and intensity, peak agreement, single-step slider, playback, moment selection, responsive/large text, restore snapshots, continuation; no JS exceptions")

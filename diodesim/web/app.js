@@ -142,7 +142,7 @@ function chart(id, series, xlabel, ylabel="Normalized value", bounds=null, xGrid
   if(series.some(a=>a.phase||a.carrier)){ctx.textAlign="right";ctx.fillText(series.some(a=>a.phase)?"Phase (rad)":"Carrier N",w-5,14*textScale);}
   ctx.save();ctx.beginPath();ctx.rect(l,t,w-l-r,h-t-b);ctx.clip();
   series.forEach((a,index)=>{
-    ctx.strokeStyle=a.color||colors[index%3];ctx.lineWidth=1.7;ctx.setLineDash(a.phase||a.carrier?[6,4]:[]);ctx.beginPath();let started=false;
+    ctx.strokeStyle=a.color||colors[index%3];ctx.lineWidth=1.7;ctx.setLineDash(a.phase||a.carrier||a.dashed?[6,4]:[]);ctx.beginPath();let started=false;
     for(let i=0;i<(a.x||[]).length;i++){
       if(!Number.isFinite(a.y[i])){started=false;continue;}
       const x=l+(a.x[i]-xmin)/(xmax-xmin)*(w-l-r);
@@ -328,7 +328,13 @@ function drawAll(){
   drawOpticalSpectrum();
   drawDiodeProbes();
   chart("rf-chart",[s.rf],"Frequency (GHz)","Relative power (dB)",[0,1,-120,0]);chart("compression-chart",[s.pulse,s.compressed],"Local time (ps)","Teal: output · orange: compressed");chart("ac-chart",[s.autocorrelation],"Delay (ps)","Normalized autocorrelation");
-  const channel=s.channels[$("observation").value];chart("spatial-chart",[channel],channel.unit==="mrad"?"Lateral angle (mrad)":"Lateral position (μm)");
+  const channel=s.channels[$("observation").value],screen=channel.fourier_screen;
+  chart("spatial-chart",screen?.available?[channel,{...screen,color:colors[1],dashed:true}]:[channel],
+    channel.unit==="mrad"?"Lateral angle (mrad)":screen?"Position at mirror / screen (μm)":"Lateral position (μm)");
+  $("mirror-screen-legend").hidden=!screen;
+  $("mirror-screen-legend").textContent=screen
+    ? "Solid teal: mirror intensity. Dashed orange: external Fourier-screen intensity; 10 cm → f = 10 cm lens → 10 cm. Each curve uses its own peak normalization and physical position axis. Both average the same round trip. "+(screen.available?"Fourier intensity is phase-sensitive, but does not uniquely determine the mirror phase.":"Continue for one complete round trip to collect the screen profile.")
+    : "";
   if(studyState){const done=(studyState.completed||[]).filter(j=>j.run);chart("sweep-chart",[{x:done.map(j=>j.value),y:done.map(j=>j.run.metrics.output_energy_au)}],studyState.plan?.parameter||"Parameter","Output energy (a.u.)");}
   if(comparison)drawComparison();
 }

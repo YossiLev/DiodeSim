@@ -153,7 +153,7 @@ and disappear on replacement, new-run/load/import or server shutdown. The optica
 snapshot view. Exterior slice positions work during playback; gray marks unavailable
 fields and existing lens/reconstruction limits still apply.
 
-The updated native engine uses ABI 10. Rebuild with
+The updated native engine uses ABI 11. Rebuild with
 `.venv/bin/python -m diodesim.build_native`, restart the server, and hard-refresh
 (Ctrl+Shift+R) to load the controls.
 
@@ -172,7 +172,7 @@ is not resolved. The phase reference stays fixed during playback.
 
 Old saved intensity captures do not contain phase. Choose Current state or advance
 a complete round trip to collect it. Existing temporary movies are replaced when
-the server restarts. Native ABI 10 is required: rebuild with
+the server restarts. Native ABI 11 is required: rebuild with
 `.venv/bin/python -m diodesim.build_native`, restart and Ctrl+Shift+R.
 
 ### Local diode time traces in Output diagnostics
@@ -188,5 +188,17 @@ Checkpoints preserve positions and their full-resolution time records; old
 checkpoints collect fresh data. New runs use default positions. The plots show
 a full most-recent RT, independent of the three frozen snapshot moments.
 
-Rebuild the native engine for ABI 10 with `.venv/bin/python -m diodesim.build_native`,
+Rebuild the native engine for ABI 11 with `.venv/bin/python -m diodesim.build_native`,
 then restart the server and hard-refresh the browser. No new dependencies.
+
+### Fourier-screen overlay at the end mirrors
+
+In Output diagnostics → Normalized lateral intensity, select either end mirror.
+Solid teal shows that mirror's normalized intensity; dashed orange shows the
+normalized external screen intensity for 10 cm propagation, an ideal f=10 cm
+lens, and 10 cm more propagation. The common x axis uses actual positions in µm
+at the two planes; it does not rescale one curve to match the other's width.
+Other observation channels retain a single profile. Both curves use the same RT
+averaging window. Old checkpoints need a complete newly calculated RT before
+this extra profile is available. No actual mirror transmission is added to the
+cavity. Native ABI 11 requires rebuilding, restarting the server and refreshing.

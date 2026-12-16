@@ -20,7 +20,7 @@ class State(ct.Structure):
                                             "near_stride", "near_slots", "geometry", "record_count")] + [
         ("step", ct.c_int64)] + [(name, ct.c_double) for name in
         ("dt", "dz", "noise", "extract", "dx")] + [
-        ("a", ct.c_void_p * 45), ("arms", Arm * 2), ("rng", ct.c_void_p * 2), ("call", CALLBACK)]
+        ("a", ct.c_void_p * 47), ("arms", Arm * 2), ("rng", ct.c_void_p * 2), ("call", CALLBACK)]
 
 
 def load_library():
@@ -41,7 +41,7 @@ def load_library():
         abi = None
     if abi is not None:
         abi.restype = ct.c_int
-    if abi is None or abi() != 10:
+    if abi is None or abi() != 11:
         if mode == "c":
             raise RuntimeError("C engine interface differs; rebuild with this Python interpreter")
         return None
@@ -90,7 +90,8 @@ def advance(solver, steps, progress=None):
     arrays += ([sink.starts, sink.lengths, sink.offsets, sink.frames] if sink is not None else
                [np.zeros(1, dtype=np.int64)]*3 + [np.zeros(1, dtype=np.float32)])
     arrays += [solver.capture_fields, sink.phases if sink is not None else np.zeros(1,dtype=np.float32)]
-    arrays += [solver.probe_traces, solver.probe_indices]
+    arrays += [solver.probe_traces, solver.probe_indices,
+               solver.mirror_screen_profiles, solver.mirror_screen_sums]
     if any(not a.flags.c_contiguous for a in arrays):
         raise ValueError("Native arrays must be contiguous")
     threads = int(os.environ.get("DIODESIM_THREADS", str(min(6, os.cpu_count() or 1))))

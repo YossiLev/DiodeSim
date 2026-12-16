@@ -165,7 +165,7 @@ Relevant model hierarchy references from the physics discussion:
 
 ## Native CPU execution
 
-The optional `c-fftw-cpu-10` engine executes the same discrete model and time grid
+The optional `c-fftw-cpu-11` engine executes the same discrete model and time grid
 in C, using up to six OpenMP threads by default for large grids (bounded by the
 reported CPU count). FFTW3 handles transverse transforms; NumPy still refills the
 delayed arm's overlap-save caches.
@@ -206,8 +206,8 @@ updates remain enabled. This is an intentional timing experiment, not a complete
 physical free-space propagation model. Bypassing the filter also removes the
 prototype's lumped optical bandwidth constraint and can change pulse formation.
 
-Both numerical backends implement this mode. The C interface is ABI 10, backend
-`c-fftw-cpu-10`; rebuild the library after updating. The configuration is saved in
+Both numerical backends implement this mode. The C interface is ABI 11, backend
+`c-fftw-cpu-11`; rebuild the library after updating. The configuration is saved in
 checkpoints; old configurations without the field default to full arms. There is
 no conversion of an existing populated full-arm history into a delay-only run:
 choose the mode before Start new run. Mirror profiles use unchanged outgoing
@@ -644,3 +644,16 @@ prototype population. Total beam intensity here is |E₊|²+|E₋|², without an
 interference term. Changing probes while paused does not alter dynamical state.
 A single rolling RT of float32 diagnostic data is checkpointed. Plot reduction
 preserves extrema on a common time grid and is independent of the solver grid.
+
+
+The two end-mirror diagnostics also accumulate |FFT(E_mirror)|²/Nx for every
+time slice, using spectra already available for transverse moments. An ideal
+external P(0.1 m)L(f=0.1 m)P(0.1 m) system has matrix [[0,f],[-1/f,0]]. Its
+normalized screen intensity is the shifted accumulated spectrum with physical
+axis X=λf*fftfreq(Nx, dx_mirror). Separate left/right mirror pitches are used.
+Both screen and mirror profiles represent the same completed RT; partial initial
+runs are labeled by the existing diagnostic convention. This introduces no
+intracavity transmission/loss or new propagation delay. Arbitrary coupling
+percentage and Fourier normalization factors cancel under individual peak
+normalization. Coherent temporal averaging would be incorrect for this camera.
+Only slow-axis scalar intensity is modeled; no unique phase retrieval is implied.

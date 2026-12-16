@@ -36,7 +36,7 @@
 /* Linked from NumPy's sampler library; uses the existing checkpointable RNGs. */
 extern void random_standard_normal_fill(bitgen_t *, ptrdiff_t, double *);
 /* Python checks these before passing raw pointers across the ctypes boundary. */
-int diodesim_abi_version(void) {return 10;}
+int diodesim_abi_version(void) {return 11;}
 const char *diodesim_numpy_version(void) {return DIODESIM_NUMPY_VERSION;}
 extern const char fftw_version[];
 const char *diodesim_fftw_version(void) {return fftw_version;}
@@ -79,7 +79,7 @@ typedef int (*callback)(int event);
 typedef struct {
     int nx,nz,nt,threads,substeps,capture_bins,near_stride,near_slots,geometry,record_count; int64_t step;
     double dt,dz,noise,extract,dx;
-    void *a[45]; Arm arms[2]; bitgen_t *rng[2]; callback call;
+    void *a[47]; Arm arms[2]; bitgen_t *rng[2]; callback call;
 } State;
 /* Persistent arrays passed through State.a (all contiguous, double precision).
  * Diode arrays are [nz][nx], flattened as i = z*nx + x; x varies fastest.
@@ -119,6 +119,7 @@ typedef struct {
  * 42              float32 movie phases [sum(lengths)][2][nz][nx], disk mapped.
  * 43              float32 point traces [nt][3][3]: total intensity, gain/SA N.
  * 44              int64 probe indices: three x, then beam/gain/absorber z.
+ * 45 / 46         Fourier-screen completed/current intensity sums [2][nx].
  */
 /* Squared envelope magnitude, not calibrated optical watts. */
 static double power(double complex z) {return creal(z)*creal(z)+cimag(z)*cimag(z);}
@@ -389,6 +390,9 @@ int diodesim_advance(State *s,int64_t steps) {
          * all eight channels get intensity profiles.
          */
         memcpy(spec,fields,8*nx*sizeof(*spec));fftw_execute(sf);
+        /* Ideal f/f lens system: [0 f; -1/f 0]. Reuse mirror-field FFTs;
+         * accumulate intensity, never coherently average different times. */
+        for(int i=0;i<2*nx;i++) ((double *)s->a[46])[i]+=power(spec[i])/nx;
         for(int i=0;i<8*nx;i++) deriv[i]=spec[i]*kx[i];
         fftw_execute(sb);
         /* 7c. Record this time slice at its absolute-step ring position.
@@ -443,6 +447,10 @@ int diodesim_advance(State *s,int64_t steps) {
         }
         if(s->step%s->nt==0) {
             for(int i=0;i<8*nx;i++) {profiles[i]=sums[i]/s->nt;sums[i]=0;}
+            for(int i=0;i<2*nx;i++) {
+                ((double *)s->a[45])[i]=((double *)s->a[46])[i]/s->nt;
+                ((double *)s->a[46])[i]=0;
+            }
             memcpy(mom,ms,42*sizeof(double));memset(ms,0,42*sizeof(double));
             if(s->call(3)!=0) {rc=-2;goto done;}
         }

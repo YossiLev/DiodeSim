@@ -12,7 +12,7 @@ import zipfile
 import numpy as np
 
 from .config import Configuration, RF_RECORD_WINDOWS, rf_sampling
-from . import native_backend, captures, nearfield, probes
+from . import native_backend, captures, nearfield, probes, mirror_screen
 from .arm_optics import ABCDOperator, matrices, mirror_grid
 
 SOLVER_VERSION = "traveling-wave-normalized-4"
@@ -148,7 +148,7 @@ class TravelingWaveSolver:
         self.environment = {"numpy": np.__version__, "python": platform.python_version(),
                             "backend": "numpy-cpu", "precision": "complex128/float64"}
         if self._native is not None:
-            self.environment["backend"] = "c-fftw-cpu-10"
+            self.environment["backend"] = "c-fftw-cpu-11"
             self.environment["fftw"] = self._native.diodesim_fftw_version().decode()
         self.replay_warning = None
         c = config
@@ -234,6 +234,7 @@ class TravelingWaveSolver:
         captures.initialize(self)
         nearfield.initialize(self)
         probes.initialize(self)
+        mirror_screen.initialize(self)
 
     def _reduce_rf_window(self, power):
         """Streaming low-pass then equal-duration intensity averages, O(N).
@@ -393,7 +394,9 @@ class TravelingWaveSolver:
             nearfield.record(self)
             self.profile_sums += np.abs(self.last_fields)**2
             ef = self.last_fields[:7]
-            k_ef = np.fft.ifft(np.fft.fft(ef, axis=1)*self.channel_kx[:7], axis=1)
+            ef_spectrum = np.fft.fft(ef, axis=1)
+            mirror_screen.sample(self, ef_spectrum[:2])
+            k_ef = np.fft.ifft(ef_spectrum*self.channel_kx[:7], axis=1)
             ii = np.abs(ef)**2
             xx = self.channel_x[:7]
             ek = np.real(ef.conj()*k_ef)
@@ -407,6 +410,7 @@ class TravelingWaveSolver:
             if self.step_number % len(self.output) == 0:
                 captures.finish(self)
                 self._record_rf_window()
+                mirror_screen.finish(self)
                 self.profiles[:] = self.profile_sums / len(self.output)
                 self.profile_sums.fill(0)
                 self.moments[:] = self.moment_sums
@@ -476,6 +480,8 @@ class TravelingWaveSolver:
             moments = self.moments if self.step_number >= len(power) else self.moment_sums
             channels[name] = {"x": axis.tolist(), "y": normalized(spatial), "unit": unit,
                               "m2": m2_from_moments(moments[min(i, 6)]) if include_m2 else None}
+        for i, name in enumerate(CHANNELS[:2]):
+            channels[name]["fourier_screen"] = mirror_screen.payload(self, i)
         m2 = channels["output_near"]["m2"]
         # Preview downsampling affects transport/display only; solver arrays and
         # paused/exported snapshots always retain the full numerical resolution.
@@ -518,7 +524,7 @@ class TravelingWaveSolver:
 
     def save(self, path, *, compressed=True):
         arrays = {name: getattr(self, name) for name in
-                  ["plus", "minus", "carriers", "output", "output_power", "profiles", "profile_sums", "last_fields", "moment_sums", "moments", "plus_history", "minus_history", "rf_history", "rf_filter_history", *captures.ARRAYS, *nearfield.ARRAYS, "probe_traces"]}
+                  ["plus", "minus", "carriers", "output", "output_power", "profiles", "profile_sums", "last_fields", "moment_sums", "moments", "plus_history", "minus_history", "rf_history", "rf_filter_history", *captures.ARRAYS, *nearfield.ARRAYS, "probe_traces", *mirror_screen.ARRAYS]}
         metadata = {"solver": SOLVER_VERSION, "schema": 3, "config": self.config.to_dict(),
                     "environment": self.environment,
                     "step_number": self.step_number, "history": self.history, "rng": {}, "arms": {},
@@ -526,6 +532,7 @@ class TravelingWaveSolver:
                     "capture_roundtrip": self.capture_roundtrip, "capture_start_step": self.capture_start_step,
                     "capture_phase_roundtrip": self.capture_phase_roundtrip, "capture_phase_start_step": self.capture_phase_start_step,
                     "near_start_step": self.near_start_step,
+                    "mirror_screen_start_step": self.mirror_screen_start_step,
                     "probes": {"x_um": self.probe_x_um, "start_step": self.probe_start_step}}
         for name in ["initial", "plus", "minus"]:
             metadata["rng"][name] = getattr(self, "rng_"+name).bit_generator.state
@@ -550,7 +557,8 @@ class TravelingWaveSolver:
             if sum(i.file_size for i in archive.infolist()) > 900_000_000:
                 raise ValueError("Checkpoint is too large")
             # Probe records are optional across all supported historical layouts.
-            base_count = len(archive.infolist()) - int("probe_traces.npy" in archive.namelist())
+            optional = ("probe_traces", *mirror_screen.ARRAYS)
+            base_count = len(archive.infolist()) - sum(name+".npy" in archive.namelist() for name in optional)
             if base_count not in (14, 17, 19, 20, 21, 25, 27, 28, 29, 30):
                 raise ValueError("Unexpected checkpoint structure")
         with np.load(path, allow_pickle=False) as data:
@@ -637,4 +645,5 @@ class TravelingWaveSolver:
                     arm.cache[:] = cache
                     arm.cache_index = index
             probes.restore(solver, data, meta)
+            mirror_screen.restore(solver, data, meta)
             return solver

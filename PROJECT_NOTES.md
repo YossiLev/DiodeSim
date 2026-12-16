@@ -1730,3 +1730,75 @@ Outstanding / next steps:
 - Probe positions currently start at defaults on a new run; checkpoints, rather
   than physical configuration JSON, preserve diagnostic selections/history.
 - Previous physical calibration/conservation/coherent-grating proposals remain.
+
+## End-mirror external Fourier-screen overlays — 2026-12-16
+
+User requested simulating a weak diagnostic transmission through either end mirror,
+followed by 10 cm of free space, an f=10 cm lens, and 10 cm more propagation to a
+screen. When selecting either mirror lateral profile, overlay the external screen
+intensity as a dashed curve. No actual cavity transmission/loss is requested.
+The later “1mcm” phrase was treated as a typo for the initially specified 10 cm.
+
+Completed:
+
+- Output diagnostics lateral chart: solid teal mirror intensity, dashed orange
+  Fourier-screen intensity, for both Left mirror and Right mirror. Other channels
+  remain single-profile. Legend describes geometry, individual peak normalization,
+  RT averaging and phase sensitivity. Same physical x units (µm) at each plane;
+  chart covers the union of both coordinate extents, without width rescaling.
+- External ABCD P(f)L(f)P(f)=[[0,f],[-1/f,0]], f=0.1 m. Screen intensity is
+  |FFT(E_mirror)|² and screen position X=λf*νx, using each mirror grid's own pitch.
+  Discrete frequencies are shifted for display. The existing complex one-way
+  mirror fields are used in linked geometry; legacy midpoint proxies and their
+  limitations remain when that model is selected. Same scalar slow axis only.
+- Intensities are accumulated at every time step then averaged over the same
+  completed RT as the solid mirror curve. Do not Fourier-transform intensity or
+  coherently time-average fields. Both curves normalize independently, so any
+  constant weak output-coupling fraction and Fourier amplitude scale cancel.
+  Phase tilt/curvature can change screen intensity while mirror intensity stays
+  unchanged, but a pair of intensity profiles does not uniquely retrieve phase.
+- New `mirror_screen.py` owns float64 completed/sum arrays `[2,nx]` each, physical
+  axes, availability and checkpoint validation. Both backends reuse mirror spectra
+  already computed for transverse moments: no extra C-loop FFT or callbacks,
+  just two Nx intensity accumulations per time step. Fields, carriers, delays,
+  losses and RNG draws unchanged. Additional storage32*Nx bytes, budgeted.
+- `channels.left_mirror.fourier_screen` / right carry screen axis, normalized y,
+  availability and geometry. Only graph snapshots carry profiles; no progress
+  payload change. Canvas renderer supports dashed ordinary intensity curves.
+- Checkpoint retains both arrays plus `mirror_screen_start_step`; current archive
+  has33 arrays with unchanged schema3/solver4. Optional diagnostic arrays are
+  subtracted when validating historical archive layouts. Old checkpoints start
+  collecting fresh screen data, waiting for a complete newly calculated RT; an
+  imported partial RT is not mislabeled as a full camera exposure. New first-RT
+  partial profiles follow the existing mirror diagnostic convention.
+- **Native ABI10→11**, backend `c-fftw-cpu-11`, pointer table47 entries:45 screen
+  completed profiles,46 screen sums. Rebuilt successfully on this computer. Other
+  computers must rebuild. Restart server + hard-refresh browser to activate.
+  README/MODEL/HOW_TO_RUN updated. User server and runs not restarted or changed.
+
+Verification:
+
+- Full regression suite: **134 passed in78.28s**, DIODESIM_THREADS=2, using
+  isolated local HTTP sockets.
+- Four new numerical tests pass: sampled Fourier operator agrees with general
+  Collins ABCD propagation and analytic Gaussian width; phase-only tilt shifts
+  screen correctly; opposite phases at separate times add intensities rather than
+  cancel. Both numerical backends match independently accumulated per-step mirror
+  FFT intensities for linked/legacy geometry, left/right distinct mirror pitches,
+  checkpoint resume and old-file collection boundary behavior.
+- Existing solver/native/probe targeted suite:44 passed. Node client progress,
+  slice phase, carrier map, phase colors and optics checks pass. Syntax and
+  `git diff --check` pass.
+- Isolated browser passed all existing simulation/optics/movie workflows and added
+  mirror checks: two plotted series on left/right selection, dashed flag, geometry
+  legend, normalized screen, no overlay on another channel, no JS exceptions.
+  Inspected `/tmp/diodesim-mirror-screen-browser.png`. Logs:
+  `/tmp/diodesim-movie-20261210-8mo9215u`.
+
+Outstanding / next steps:
+
+- User inspect a developed pulse train with calibrated mirror geometry. Current
+  Fourier-screen resolution/extent follow Nx and mirror-plane window; finite
+  sampling and ideal unlimited lens/screen apertures require convergence checks.
+- This is a phase-sensitive camera diagnostic, not a phase-retrieval algorithm.
+  Existing physics calibration/conservation/coherent-grating proposals remain.

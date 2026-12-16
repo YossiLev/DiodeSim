@@ -136,7 +136,7 @@ instantaneous. At 21.11 seconds/RT, 1,000 RT extrapolates to about 5.9 hours;
 1,000 RT were not run. Arm bypass itself still makes little difference.
 
 Rebuild the C library and restart the server after updating. The new backend is
-`c-fftw-cpu-10` (ABI 10). The earlier pipelined-engine timings above used the
+`c-fftw-cpu-11` (ABI 11). The earlier pipelined-engine timings above used the
 reference single-sample section scheme; the optional section-delay algorithm below
 can reduce work further. Existing checkpoint states load with an environment
 warning. Same-version checkpoint continuation remains bitwise reproducible in the
@@ -412,7 +412,7 @@ and spatial–spectral grating coupling remain unmodeled. Lateral sampling warni
 flag wavefront resolution; refine the grid/window before trusting M² or loss.
 
 Rebuild the native backend with `.venv/bin/python -m diodesim.build_native`, restart
-the server, and refresh the browser after this update. The C interface is ABI 10.
+the server, and refresh the browser after this update. The C interface is ABI 11.
 
 
 ### On-demand diode pulse animation
@@ -476,7 +476,7 @@ Current-state phase is always available. New strongest-moment captures preserve
 complex fields, and new movies preserve phase at each stored frame. Old checkpoint
 captures containing only intensity cannot supply their past phase: choose Current
 state or continue through a complete round trip. Checkpoints now retain capture
-phase; the C interface is ABI 10. Rebuild, restart the server, and hard-refresh after
+phase; the C interface is ABI 11. Rebuild, restart the server, and hard-refresh after
 updating. Phase display remains subject to the solver's spatial/temporal resolution
 and near-field reconstruction limits.
 
@@ -502,4 +502,29 @@ per-bin minima/maxima on a common time axis to keep narrow pulses visible.
 Storage is 36 bytes per time step for all three probes, capped at 7.2 MB by the
 current 200,000-sample RT limit. Ordinary progress polls still carry no chart data.
 The C loop samples probes directly with constant work per time step. This feature
-requires native ABI 10: rebuild, restart the server and hard-refresh the browser.
+requires native ABI 11: rebuild, restart the server and hard-refresh the browser.
+
+
+### End-mirror Fourier screens
+
+Select Left mirror or Right mirror under Output diagnostics → Normalized lateral
+intensity. The solid teal profile is the mirror intensity; dashed orange is the
+intensity on a hypothetical external screen reached by 100 mm of free space,
+an ideal f=100 mm lens, then another 100 mm of free space. This passive diagnostic
+has ABCD matrix [[0,f],[-1/f,0]], so screen position is X=λfνₓ for mirror spatial
+frequency νₓ. Both curves use positions in µm on the same axis, and each is
+normalized to its own peak. The hypothetical weak transmission does not alter
+cavity fields, delays or losses, and cancels out of normalized profiles.
+
+Screen intensity is calculated from each complex mirror field and then averaged
+over the same RT as the mirror profile. It is not a Fourier transform of the
+mirror intensity, nor a transform of the coherent time-averaged field. The
+existing mirror-plane FFTs are reused; this adds no native-loop FFT or callback.
+It is phase-sensitive but does not uniquely reconstruct mirror phase. This is
+a slow-axis scalar paraxial diagnostic with ideal unlimited lens/screen apertures;
+finite mirror sampling limits represented screen extent and resolution. Mirror
+planes follow the active geometry or the existing legacy midpoint proxy.
+
+Checkpointed screen profiles and partial sums preserve the averaging window.
+Older files wait for a newly calculated complete RT; no historical screen data
+is fabricated. Native ABI 11 is required; rebuild, restart and hard-refresh.
