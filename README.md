@@ -136,7 +136,7 @@ instantaneous. At 21.11 seconds/RT, 1,000 RT extrapolates to about 5.9 hours;
 1,000 RT were not run. Arm bypass itself still makes little difference.
 
 Rebuild the C library and restart the server after updating. The new backend is
-`c-fftw-cpu-11` (ABI 11). The earlier pipelined-engine timings above used the
+`c-fftw-cpu-12` (ABI 12). The earlier pipelined-engine timings above used the
 reference single-sample section scheme; the optional section-delay algorithm below
 can reduce work further. Existing checkpoint states load with an environment
 warning. Same-version checkpoint continuation remains bitwise reproducible in the
@@ -412,7 +412,7 @@ and spatial–spectral grating coupling remain unmodeled. Lateral sampling warni
 flag wavefront resolution; refine the grid/window before trusting M² or loss.
 
 Rebuild the native backend with `.venv/bin/python -m diodesim.build_native`, restart
-the server, and refresh the browser after this update. The C interface is ABI 11.
+the server, and refresh the browser after this update. The C interface is ABI 12.
 
 
 ### On-demand diode pulse animation
@@ -476,7 +476,7 @@ Current-state phase is always available. New strongest-moment captures preserve
 complex fields, and new movies preserve phase at each stored frame. Old checkpoint
 captures containing only intensity cannot supply their past phase: choose Current
 state or continue through a complete round trip. Checkpoints now retain capture
-phase; the C interface is ABI 11. Rebuild, restart the server, and hard-refresh after
+phase; the C interface is ABI 12. Rebuild, restart the server, and hard-refresh after
 updating. Phase display remains subject to the solver's spatial/temporal resolution
 and near-field reconstruction limits.
 
@@ -502,7 +502,7 @@ per-bin minima/maxima on a common time axis to keep narrow pulses visible.
 Storage is 36 bytes per time step for all three probes, capped at 7.2 MB by the
 current 200,000-sample RT limit. Ordinary progress polls still carry no chart data.
 The C loop samples probes directly with constant work per time step. This feature
-requires native ABI 11: rebuild, restart the server and hard-refresh the browser.
+requires native ABI 12: rebuild, restart the server and hard-refresh the browser.
 
 
 ### End-mirror Fourier screens
@@ -527,4 +527,81 @@ planes follow the active geometry or the existing legacy midpoint proxy.
 
 Checkpointed screen profiles and partial sums preserve the averaging window.
 Older files wait for a newly calculated complete RT; no historical screen data
-is fabricated. Native ABI 11 is required; rebuild, restart and hard-refresh.
+is fabricated. Native ABI 12 is required; rebuild, restart and hard-refresh.
+
+
+### Changing operating parameters on Continue
+
+While paused, edit any of these six marked Setup fields and click **Continue**:
+gain current, reverse-bias magnitude, output power fraction, grating GDD,
+gain recovery, and absorber recovery (the reference value at 4.8 V). The pending
+changes notice lists the edited fields. Continue applies only these values to the
+active configuration and advances the existing simulation; it preserves diode
+fields/carriers, random streams, time, grid, optics and arm delays. Other draft
+changes still require Start new run. Invalid values reject the whole update and
+do not advance the simulation. Existing callers omitting updates retain the
+previous Continue behavior. Checkpoints preserve the new values, filter state
+and the step/time/old/new change history (`parameter_changes`).
+
+Gain/bias/recovery changes affect subsequent carrier dynamics, without resetting
+N to a new equilibrium. Output fraction changes at the output-coupler interaction.
+GDD changes rebuild the left-arm FIR, discard only its derived filtered cache,
+and remap the retained raw history and in-flight buffer to the new compensated
+filter length, preserving geometric/group delay. If a longer impulse window needs
+older raw samples no longer retained, only that missing history prefix is zero
+filled; the UI reports its sample count and time extent. This introduces a filter
+transient; it is not an exact reconstruction of unavailable past fields. Changing
+to a shorter window needs no missing-history padding. GDD remains inactive if the
+run uses delay-only arms or bypasses the temporal filter. This does not switch
+those modes. No C rebuild is required for this feature; restart and refresh.
+
+### Independent single-pulse test bench
+
+Menu07 creates a separate, noise-free test state using the active cavity's
+configuration. It does not pause, reset or otherwise mutate the main simulation.
+The sidebar buttons still control the main run; use the controls on the test page.
+
+1. Define intensity temporal FWHM (ps), Gaussian-envelope1/e² intensity radius
+   (µm at a diode-facet reference), horizontal HG order0–3, energy (pJ), explicit
+   conversion W/(µm·a.u.), physical z of the pulse center from the left facet,
+   and initial direction. Negative z lies in the left arm, z>chip length in the
+   right arm. Available range follows mirror-derived or legacy arm delays.
+2. Choose independent gain and absorber switches. All three switches unchecked
+   gives a lossless-material test: stimulated field/carrier interaction is off,
+   and passive mirror, output-coupler, internal/out-of-stripe and edge attenuation
+   and temporal amplitude filtering are off. Diffraction, GDD and configured
+   spatial maps remain. Enable passive losses separately when wanted. Switches
+   and pulse parameters take effect only on Create/reset test pulse.
+3. Create the pulse. Carriers start at the biased no-light steady state (pumped
+   gain, unbleached absorber); no spontaneous noise is added. Advance an exact
+   number of finest solver time steps, or one RT, repeatedly. Pause stops at a
+   safe test batch boundary, which need not be an RT boundary.
+4. Compare original/current curves at any represented x. Both share the same
+   W/µm scale, with no independent normalization. Change the display shift or
+   align peaks; neither changes the physical state. Zoomed windows wrap at the
+   cavity seam; full view shows the unfolded cavity. Current carrier image
+   includes all material cells and both sections at the resulting instant.
+
+The pulse is normalized once to the requested energy using the explicit scale.
+The displayed pJ value is a **numerical stored-field estimate**, not a calibrated
+physical laser energy: local normalized material laws still do not enforce
+carrier–photon conservation. The estimate sums unique field residence cells,
+including substep delay histories and the compensated half-FIR delay, times dx
+and dt. It excludes duplicate latest-plane samples, filtered look-ahead caches
+and old FIR overlap. Finite dispersion-filter memory and spatial projection can
+change this estimate even when explicit losses are off; it is not renormalized
+to hide such changes. Use grid/window convergence and zero-GDD identity-arm tests
+as references before interpreting a fully dispersive cavity.
+
+In material, initial HG fields are freely diffracted from the relevant entry
+facet. In arms, the initial raw fields are fitted through the configured spatial
+map to the requested HG mode at the next facet; finite-window fit errors are
+reported. Arm lineouts use facet-referred coordinates, not the beam between
+individual laboratory lenses. Initial z placement is approximate at material
+section/substep resolution. TEM labels describe the injected horizontal order,
+not enforced cavity eigenmodes. Multiple-pulse initialization is later scope.
+
+The original intensity map is an immutable float64 temporary disk map, removed
+on replacement/server shutdown; tests are not currently portable checkpoints.
+Native ABI12 supports the test switches. Rebuild, restart and hard-refresh after
+updating to this feature. No new dependencies.

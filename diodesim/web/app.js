@@ -2,9 +2,31 @@
 
 const $ = id => document.getElementById(id);
 const colors = ["#087e83", "#c16e36", "#547cb7"];
+const continuableParameters={gain_current_a:"Gain current",absorber_bias_v:"Reverse bias",
+  output_fraction:"Output fraction",grating_gdd_ps2:"Grating GDD",
+  gain_recovery_ps:"Gain recovery",absorber_recovery_ps:"Absorber recovery"};
+function continueUpdates(){
+  const updates={};
+  for(const key of Object.keys(continuableParameters)){
+    const input=$("config-"+key);
+    if(!input||!input.value.trim()||!Number.isFinite(Number(input.value)))throw Error("Enter a valid "+continuableParameters[key]+" value.");
+    updates[key]=Number(input.value);
+  }
+  return updates;
+}
+function showContinueChanges(){
+  if(!state?.snapshot||!$("continue-changes"))return;
+  const changes=Object.keys(continuableParameters).filter(key=>{
+    const input=$("config-"+key);
+    return input&&(input.value.trim()===""||Number(input.value)!==state.snapshot.config[key]);
+  });
+  $("continue-changes").textContent=changes.length
+    ? "On Continue: "+changes.map(key=>continuableParameters[key]).join(", ")+" will change. Other setup edits require Start new run."
+    : "Continue preserves the current state. Six marked operating parameters can be edited in Setup and applied on Continue.";
+}
 let defaults, draft, state, saved = [], comparison = null, polling = false, busy = false;
 let fixedMapPeak = null, studyState = null, diodeMoment = "0";
-const titles = {overview:"Cavity overview",diode:"Inside the diode",diagnostics:"Output diagnostics",setup:"Experiment setup",studies:"Sweeps & comparison",optics:"Optics test bed"};
+const titles = {overview:"Cavity overview",diode:"Inside the diode",diagnostics:"Output diagnostics",setup:"Experiment setup",studies:"Sweeps & comparison",optics:"Optics test bed",beamtest:"Single-pulse test bench"};
 
 // This browser preference is independent of simulation configuration/checkpoints.
 const textPreferenceKey = "diodesim.largeText";
@@ -36,7 +58,8 @@ function download(name, value) { const url=URL.createObjectURL(new Blob([JSON.st
 function scalarInput(id, label, hint="", step="any") {
   const outer=document.createElement("div"), l=document.createElement("label"), input=document.createElement("input");
   l.htmlFor=`config-${id}`;l.textContent=label;input.id=l.htmlFor;input.dataset.config=id;input.type="number";input.step=step;
-  input.value=draft[id];input.addEventListener("input",()=>{draft[id]=Number(input.value);});outer.append(l,input);
+  input.value=draft[id];input.addEventListener("input",()=>{draft[id]=Number(input.value);showContinueChanges();});outer.append(l,input);
+  if(continuableParameters[id])hint=(hint?hint+" · ":"")+"Applies on Continue; preserves simulation state";
   if(hint){const p=document.createElement("p");p.className="hint";p.textContent=hint;outer.append(p);}return outer;
 }
 function buildForm() {
@@ -76,6 +99,7 @@ function buildForm() {
     }
   }
   syncOrientationControls();
+  showContinueChanges();
   const linked=!!draft.optics_geometry;
   $("geometry-draft-status").textContent=linked?`New-run draft uses Optics geometry: left mirror ${draft.optics_geometry.left.mirror_mm} mm, right mirror ${draft.optics_geometry.right.mirror_mm} mm from their facets. Mirror distances set delays; slow-axis ABCD sets arm propagation.`:"New-run draft uses the legacy frequency/collision and B/C controls. Stage geometry from Optics test bed to use physical mirror distances and ABCD maps.";
   $("unlink-geometry").hidden=!linked;
@@ -124,7 +148,7 @@ function chart(id, series, xlabel, ylabel="Normalized value", bounds=null, xGrid
   for(let i=0;i<5;i++){
     const y=t+(h-t-b)*i/4;
     ctx.beginPath();ctx.moveTo(l,y);ctx.lineTo(w-r,y);ctx.stroke();
-    ctx.textAlign="right";ctx.fillText(fmt(ymax-(ymax-ymin)*i/4,2),l-9,y+3);
+    ctx.textAlign="right";ctx.fillText(fmt(ymax-(ymax-ymin)*i/4,Math.min(8,Math.max(2,1-Math.floor(Math.log10(ymax-ymin))))),l-9,y+3);
     if(series.some(a=>a.phase||a.carrier)){ctx.textAlign="left";ctx.fillText(series.some(a=>a.phase)?["2π","3π/2","π","π/2","0"][i]:fmt(1-i/4,2),w-r+7,y+3);}
   }
   const plotWidth=w-l-r;
@@ -321,6 +345,7 @@ function drawDiodeProbes(){
   });
 }
 function drawAll(){
+  if(!$("beamtest").hidden){globalThis.DiodeBeamTest?.redraw();return;}
   if(!$("optics").hidden){globalThis.DiodeOpticsUI?.redraw();return;}
   if(!state?.snapshot)return;const s=state.snapshot;
   chart("train-chart",[s.train],"Time within cavity window (ns)","Output power (a.u.)");chart("history-chart",[s.history],"Completed round trips","Energy (a.u.)");chart("pulse-chart",[s.pulse],"Local time from strongest peak (ps)");
@@ -339,10 +364,11 @@ function drawAll(){
   if(comparison)drawComparison();
 }
 function renderProgress(){
+  showContinueChanges();
   const p=state?.progress||state?.snapshot;if(!p)return;
   $("sidebar-roundtrip").textContent=fmt(p.fractional_roundtrip,3);
   const timing=state.roundtrip_timing;
-  $("sidebar-timing").textContent=timing?`${fmt(timing.seconds,2)} s`:"Waiting for 20 round trips";
+  $("sidebar-timing").textContent=timing?`${fmt(timing.seconds,2)} s · ${fmt(timing.seconds/20,3)} s / RT average`:"Waiting for 20 round trips";
   $("sidebar-timing-range").textContent=(timing?`RT ${fmt(timing.start_roundtrip,0)}–${fmt(timing.end_roundtrip,0)}. `:"")+"Live calculation wall time; excludes pauses, chart generation and recording replay.";
   $("run-status").textContent=state.status;$("run-position").textContent=`RT ${fmt(p.fractional_roundtrip,3)} · ${fmt(p.time_ns,3)} ns`;
   $("run-target").textContent=state.status==="running"?`Automatic pause at RT ${fmt(state.target_roundtrip,0)} · Pause requests next round-trip boundary`:"Paused state is preserved. Continue advances the requested additional round trips.";
@@ -430,7 +456,14 @@ globalThis.applyOpticsToSimulationDraft=async function(optics, keepTemporal) {
 async function analyze(){await api("/api/analyze",{m2:$("m2").checked,compression_gdd_ps2:Number($("compressor").value)});}
 
 bind("new-run",async()=>{const roundtrips=increment();const v=await api("/api/validate",{config:readDraft()});await api("/api/reset",{config:v.config});fixedMapPeak=null;await api("/api/advance",{roundtrips});message("New numerical run started from noise.");});
-bind("continue",async()=>{await api("/api/advance",{roundtrips:increment()});message("Continuing the existing state and random streams.");});
+bind("continue",async()=>{
+  const result=await api("/api/advance",{roundtrips:increment(),updates:continueUpdates()});
+  const changed=Object.keys(result.updated||{});
+  let text=changed.length?"Continuing with updated "+changed.map(key=>continuableParameters[key]).join(", ")+"; fields, carriers and random streams are preserved.":"Continuing the existing state and random streams.";
+  if(result.filter_history_padded_samples)text+=` The larger GDD filter needs ${result.filter_history_padded_samples} older samples (${fmt(result.filter_history_padding_ps,3)} ps) that were not retained; only that history prefix is zero-filled, so expect a brief filter transient.`;
+  if(changed.includes("grating_gdd_ps2")&&!result.grating_filter_active)text+=" Grating GDD is stored but inactive because the current run bypasses the temporal filter.";
+  message(text);
+});
 bind("pause",async()=>{await api("/api/pause",{});message("Pause requested at the next round-trip boundary.");});
 bind("checkpoint",async()=>{const info=await api("/api/checkpoint",{label:$("checkpoint-label").value||"Saved run"});await refreshRuns();$("saved-runs").value=info.id;message("Checkpoint saved, including all random-generator states.");});
 $("show-saved").onclick=()=>{$("saved-panel").open=!$("saved-panel").open;};

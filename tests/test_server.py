@@ -218,3 +218,60 @@ def test_local_diode_probes_api(service):
     service('/api/probes', {'x_um': [0, 80, -80]})
     changed = service('/api/state')['snapshot']
     assert changed['step'] == before and changed['diode_probes']['samples'] == 0
+
+
+def test_continue_applies_only_allowed_parameters(service):
+    config = Configuration.from_dict({'nx':16,'nz':20}).to_dict()
+    service('/api/reset', {'config':config})
+    service('/api/advance', {'roundtrips':1})
+    before = wait_for(service,'/api/state',lambda s:s['status']=='paused' and s['snapshot']['roundtrip']==1)
+    for payload in ({'roundtrips':1,'updates':{'nx':32}},
+                    {'roundtrips':0,'updates':{'gain_current_a':7}},
+                    {'roundtrips':1,'updates':{'output_fraction':5}}):
+        with pytest.raises(urllib.error.HTTPError):
+            service('/api/advance',payload)
+        now = service('/api/state')
+        assert now['snapshot']['step'] == before['snapshot']['step']
+        assert now['snapshot']['config'] == config
+        assert now['status'] == 'paused'
+    updates = {'gain_current_a':7,'absorber_bias_v':5.1,'output_fraction':.8,
+               'grating_gdd_ps2':120,'gain_recovery_ps':1800,'absorber_recovery_ps':35}
+    response = service('/api/advance',{'roundtrips':1,'updates':updates})
+    assert set(response['updated']) == set(updates)
+    done = wait_for(service,'/api/state',lambda s:s['status']=='paused' and s['snapshot']['roundtrip']==2)
+    for key,value in updates.items():
+        assert done['snapshot']['config'][key] == value
+    assert done['snapshot']['config']['nz'] == config['nz']
+    assert done['snapshot']['parameter_changes'][-1]['step'] == before['snapshot']['step']
+
+
+def test_single_pulse_bench_isolated_incremental_and_readonly_lineouts(service):
+    before=service('/api/state')['snapshot']
+    c=Configuration.from_dict({'nx':16,'nz':20,'arm_mode':'delay_only','temporal_substeps':2}).to_dict()
+    service('/api/test/initialize',{'config':c,'pulse':{'duration_ps':20,'energy_pj':7,'position_mm':-10}})
+    original=service('/api/test/state')
+    assert original['snapshot']['initial_energy_pj']==pytest.approx(7)
+    assert original['snapshot']['energy_ratio']==pytest.approx(1)
+    assert original['snapshot']['step']==0
+    service('/api/test/advance',{'steps':19})
+    one=wait_for(service,'/api/test/state',lambda s:s['status']=='paused' and s['snapshot']['step']==19)
+    assert one['snapshot']['energy_ratio']==pytest.approx(1)
+    service('/api/test/lineout',{'x_um':80,'shift_ps':13,'view_ps':0})
+    line=service('/api/test/state')
+    assert line['snapshot']['step']==19
+    assert line['snapshot']['requested_x_um']==80
+    assert line['snapshot']['energy_pj']==one['snapshot']['energy_pj']
+    service('/api/test/advance',{'steps':23})
+    two=wait_for(service,'/api/test/state',lambda s:s['status']=='paused' and s['snapshot']['step']==42)
+    assert two['snapshot']['initial_energy_pj']==original['snapshot']['initial_energy_pj']
+    assert service('/api/state')['snapshot']==before
+    with pytest.raises(urllib.error.HTTPError):
+        service('/api/test/initialize',{'config':c,'pulse':{'energy_pj':-1}})
+    assert service('/api/test/state')['snapshot']['step']==42
+    revision=two['snapshot_revision']
+    assert 'snapshot' not in service('/api/test/state?since_snapshot='+revision)
+    service('/api/test/advance',{'steps':20000000})
+    service('/api/test/pause',{})
+    paused=wait_for(service,'/api/test/state',lambda s:s['status']=='paused')
+    assert paused['snapshot']['step']<20000042
+    assert service('/api/state')['snapshot']==before

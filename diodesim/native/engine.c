@@ -36,7 +36,7 @@
 /* Linked from NumPy's sampler library; uses the existing checkpointable RNGs. */
 extern void random_standard_normal_fill(bitgen_t *, ptrdiff_t, double *);
 /* Python checks these before passing raw pointers across the ctypes boundary. */
-int diodesim_abi_version(void) {return 11;}
+int diodesim_abi_version(void) {return 12;}
 const char *diodesim_numpy_version(void) {return DIODESIM_NUMPY_VERSION;}
 extern const char fftw_version[];
 const char *diodesim_fftw_version(void) {return fftw_version;}
@@ -77,7 +77,7 @@ typedef int (*callback)(int event);
  * arms[0]/rng[0] are left-arm / plus-noise; arms[1]/rng[1] are right / minus.
  */
 typedef struct {
-    int nx,nz,nt,threads,substeps,capture_bins,near_stride,near_slots,geometry,record_count; int64_t step;
+    int nx,nz,nt,threads,substeps,capture_bins,near_stride,near_slots,geometry,record_count,lossless; int64_t step;
     double dt,dz,noise,extract,dx;
     void *a[47]; Arm arms[2]; bitgen_t *rng[2]; callback call;
 } State;
@@ -253,8 +253,8 @@ int diodesim_advance(State *s,int64_t steps) {
         memcpy(lo,m,nx*sizeof(*lo)); memcpy(ro,p+(nz-1)*nx,nx*sizeof(*ro));
         arm_step(&s->arms[0],nx,lo,li); arm_step(&s->arms[1],nx,ro,ri);
         for(int j=0;j<nx;j++) {
-            li[j]*=lp[j]*sqrt(s->arms[0].bypass?1.0:.995); double complex before=ri[j]*rp[j];
-            out[j]=sqrt(s->extract)*before; ri[j]=sqrt((1-s->extract)*(s->arms[1].bypass?1.0:.995))*before;
+            li[j]*=lp[j]*sqrt((s->arms[0].bypass||s->lossless)?1.0:.995); double complex before=ri[j]*rp[j];
+            out[j]=sqrt(s->extract)*before; ri[j]=sqrt((1-s->extract)*((s->arms[1].bypass||s->lossless)?1.0:.995))*before;
         }
         /* 4. Shared carrier response and delayed section-plane propagation.
          * Intensity is |p|^2+|m|^2 from the OLD fields: no coherent cross term.

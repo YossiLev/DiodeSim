@@ -65,6 +65,10 @@ def main():
     call("Page.enable")
     call("Page.reload", {"ignoreCache": True})
     wait('typeof draft !== "undefined" && !!draft && !polling && !!state?.snapshot')
+    assert evaluate('document.querySelector(".sidebar #simulation-actions").nextElementSibling.matches("nav")')
+    assert evaluate('document.querySelector(".nav").nextElementSibling.matches(".sidebar-run")')
+    assert evaluate('[...document.querySelectorAll(".nav a")].map(a=>a.hash).slice(4,6)') == ["#optics","#studies"]
+    assert evaluate('document.querySelectorAll("#new-run").length') == 1
     evaluate('draft.nx=16;draft.nz=20;draft.orientation="absorber_left";buildForm();document.getElementById("increment").value="1"')
     click("new-run")
     wait('state?.status === "paused" && state?.snapshot?.roundtrip===1 && !busy')
@@ -89,8 +93,17 @@ def main():
     click("checkpoint")
     wait('saved.length>=1 && !busy')
     first_id = evaluate('document.getElementById("saved-runs").value')
+    # Only six operating edits are applied on Continue; structural draft persists.
+    original_nz=evaluate('state.snapshot.config.nz')
+    evaluate('document.getElementById("config-gain_current_a").value="6.25";document.getElementById("config-gain_current_a").dispatchEvent(new Event("input"))')
+    evaluate('document.getElementById("config-nz").value="60";document.getElementById("config-nz").dispatchEvent(new Event("input"))')
+    assert evaluate('document.getElementById("continue-changes").textContent.includes("Gain current")')
     click("continue")
     wait('state?.status === "paused" && state?.snapshot?.roundtrip===2 && !busy')
+    assert evaluate('state.snapshot.config.gain_current_a') == 6.25
+    assert evaluate('state.snapshot.config.nz') == original_nz
+    assert evaluate('state.snapshot.parameter_changes.at(-1).changes.gain_current_a.new') == 6.25
+    assert not evaluate('document.getElementById("continue-changes").textContent.includes("will change")')
     evaluate('document.getElementById("checkpoint-label").value="Browser checkpoint B"')
     click("checkpoint")
     wait('saved.length>=2 && !busy')

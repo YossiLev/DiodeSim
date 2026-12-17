@@ -24,7 +24,7 @@ const responses = [
 const context = vm.createContext({
   api:async path => {paths.push(path);return responses.shift();},
   $:id => {if(!elements.has(id))elements.set(id, {});return elements.get(id);},
-  fmt:value => String(value), message:() => {},
+  fmt:value => String(value), message:() => {}, showContinueChanges:()=>{},
   render:() => {draws++;vm.runInContext("renderProgress()", context);}, encodeURIComponent,
   document: {documentElement: {toggleAttribute(name, on) {
     if (on) rootAttributes.add(name);
@@ -50,7 +50,7 @@ vm.runInContext("let state, studyState; let busy=false;"+
   await vm.runInContext("refreshState()", context);
   assert.equal(draws, 2, "Final snapshot must redraw graphs");
   assert.equal(elements.get("sidebar-roundtrip").textContent, "1");
-  assert.equal(elements.get("sidebar-timing").textContent, "12.5 s");
+  assert.equal(elements.get("sidebar-timing").textContent, "12.5 s · 0.625 s / RT average");
   assert.match(elements.get("sidebar-timing-range").textContent, /RT 0–20/);
   assert.equal(rootAttributes.has("data-calculating"), false);
   assert.deepEqual(iconChanges, ["/favicon-calculating.svg", "/favicon.svg"]);

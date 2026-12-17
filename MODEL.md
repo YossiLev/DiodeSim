@@ -165,7 +165,7 @@ Relevant model hierarchy references from the physics discussion:
 
 ## Native CPU execution
 
-The optional `c-fftw-cpu-11` engine executes the same discrete model and time grid
+The optional `c-fftw-cpu-12` engine executes the same discrete model and time grid
 in C, using up to six OpenMP threads by default for large grids (bounded by the
 reported CPU count). FFTW3 handles transverse transforms; NumPy still refills the
 delayed arm's overlap-save caches.
@@ -206,8 +206,8 @@ updates remain enabled. This is an intentional timing experiment, not a complete
 physical free-space propagation model. Bypassing the filter also removes the
 prototype's lumped optical bandwidth constraint and can change pulse formation.
 
-Both numerical backends implement this mode. The C interface is ABI 11, backend
-`c-fftw-cpu-11`; rebuild the library after updating. The configuration is saved in
+Both numerical backends implement this mode. The C interface is ABI 12, backend
+`c-fftw-cpu-12`; rebuild the library after updating. The configuration is saved in
 checkpoints; old configurations without the field default to full arms. There is
 no conversion of an existing populated full-arm history into a delay-only run:
 choose the mode before Start new run. Mirror profiles use unchanged outgoing
@@ -657,3 +657,39 @@ intracavity transmission/loss or new propagation delay. Arbitrary coupling
 percentage and Fourier normalization factors cancel under individual peak
 normalization. Coherent temporal averaging would be incorrect for this camera.
 Only slow-axis scalar intensity is modeled; no unique phase retrieval is implied.
+
+
+Operating-parameter changes on Continue are discrete parameter quenches at an RT
+boundary. Only gain_current_a, absorber_bias_v, output_fraction, grating_gdd_ps2,
+gain_recovery_ps and absorber_recovery_ps may change. Carrier/field state is not
+reinitialized, so it responds dynamically to the new pump, recovery and absorption
+rates. Spatial/temporal grids, external optics and physical arm delays remain fixed.
+A GDD change rebuilds the left FIR and re-expresses its retained chronological raw
+stream using the new pure-delay/history split. Derived filtered cache is invalidated.
+Any newly needed prehistory older than retained storage is zero-filled and reported;
+this can create a numerical switching transient. No claim of exact time-varying
+material/grating dynamics during the instantaneous change is made. Updated active
+configuration and boundary change history are checkpointed for continuation.
+
+The isolated single-pulse bench uses the same Python/C traveling-wave update and
+ABCD/FIR arm maps, with noise amplitude zero and explicit gain/absorber/passive
+switches. Disabled material sections have BOTH their stimulated carrier rate and
+optical interaction coefficient zero; their carrier-induced phase factor is also
+off. Pump/recovery still establishes the no-light biased steady state. Passive
+off removes output extraction, mirror/internal/out-of-stripe/edge attenuation
+and temporal Gaussian amplitude filtering, retaining GDD and spatial operators.
+Standard simulations default to all three switches enabled. Optional checkpoint
+metadata retains these switches for deterministic solver replay; ABI12 adds the
+native lossless flag without adding persistent arrays to main checkpoints.
+
+A test's scalar energy estimate sums unique residence samples in its two material
+traveling branches and two arm rings. Each material direction stores
+(nz−1)*K+1 unique samples; each arm stores pure_delay+floor(FIR_length/2), including
+K−1 entry compensation. The total is exactly Nt. Duplicate p/m for K>1, unused
+terminal histories, FIR overlap older than the center compensation, and filtered
+caches are not additional photons. Scale*sum(|E|²)*dx*dt maps to provisional pJ
+when scale is W/(µm·a.u.) and dt is ps. This is a discretization diagnostic, not
+an exact electromagnetic energy including dispersive filter storage. No discrete
+carrier–photon balance is claimed. Lossless identity-delay and zero-GDD unitary
+propagation tests conserve this estimate to roundoff. A changing lateral window
+or finite FIR can expose other numerical effects that require convergence tests.

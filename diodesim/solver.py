@@ -16,6 +16,19 @@ from . import native_backend, captures, nearfield, probes, mirror_screen
 from .arm_optics import ABCDOperator, matrices, mirror_grid
 
 SOLVER_VERSION = "traveling-wave-normalized-4"
+CONTINUABLE_PARAMETERS = frozenset({
+    "gain_current_a", "absorber_bias_v", "output_fraction", "grating_gdd_ps2",
+    "gain_recovery_ps", "absorber_recovery_ps"})
+
+
+def temporal_kernel(config, passive_losses=True):
+    if config.arm_mode == "delay_only" or not config.temporal_filter_enabled:
+        return None
+    omega = 2*np.pi*np.fft.fftfreq(config.filter_taps, d=config.dt_ps)
+    attenuation = -.5*(omega/(2*np.pi*config.filter_bandwidth_thz))**2 if passive_losses else 0
+    response = np.exp(attenuation-.5j*config.grating_gdd_ps2*omega**2)
+    return np.fft.fftshift(np.fft.ifft(response))
+
 CHANNELS = ["left_mirror", "right_mirror", "left_in", "left_out", "right_in",
             "right_out", "output_near", "output_far"]
 
@@ -126,6 +139,27 @@ class DelayArm:
         self.cache_index += 1
         return result
 
+    def with_kernel(self, kernel):
+        """Re-express the retained raw stream for a new delay-compensated FIR.
+
+        A larger impulse window can require older inputs no longer retained.
+        Only that missing prefix is zero-filled and explicitly reported.
+        """
+        delay = len(self.buffer)+len(self.kernel)//2
+        result = DelayArm(delay, self.buffer.shape[1], self.transfer, kernel,
+                          delay_only=self.delay_only, spatial=self.spatial)
+        raw = np.concatenate((self.history[(self.hindex+np.arange(len(self.history))) % len(self.history)],
+                              self.buffer[(self.index+np.arange(len(self.buffer))) % len(self.buffer)]))
+        needed = len(result.history)+len(result.buffer)
+        missing = max(0, needed-len(raw))
+        if missing:
+            raw = np.pad(raw, ((missing, 0), (0, 0)))
+        raw = raw[-needed:]
+        result.history[:] = raw[:len(result.history)]
+        result.buffer[:] = raw[len(result.history):]
+        # Cache is derived from raw fields; invalidate it to apply the new filter.
+        return result, missing
+
     def preview(self, count):
         """Read returns already determined by stored arm data, without advancing."""
         cached = self.cache[self.cache_index:self.cache_index+count]
@@ -142,15 +176,23 @@ class DelayArm:
 
 
 class TravelingWaveSolver:
-    def __init__(self, config, *, _restoring=False):
+    def __init__(self, config, *, _restoring=False, test_options=None):
+        options = {"gain_enabled":True,"absorber_enabled":True,"passive_losses_enabled":True}
+        if test_options is not None:
+            if (not isinstance(test_options, dict) or set(test_options)-set(options)
+                    or any(not isinstance(v,bool) for v in test_options.values())):
+                raise ValueError("Invalid material test switches")
+            options.update(test_options)
+        self.test_options = options
         self.config = config
         self._native = native_backend.load_library()
         self.environment = {"numpy": np.__version__, "python": platform.python_version(),
                             "backend": "numpy-cpu", "precision": "complex128/float64"}
         if self._native is not None:
-            self.environment["backend"] = "c-fftw-cpu-11"
+            self.environment["backend"] = "c-fftw-cpu-12"
             self.environment["fftw"] = self._native.diodesim_fftw_version().decode()
         self.replay_warning = None
+        self.parameter_changes = []
         c = config
         self.x_um = (np.arange(c.nx) + .5 - c.nx/2) * c.window_width_um / c.nx
         self.z_mm = (np.arange(c.nz) + .5) * c.length_mm / c.nz
@@ -161,7 +203,8 @@ class TravelingWaveSolver:
         self.stripe = (np.abs(self.x_um) < c.stripe_width_um/2).astype(float)
         # A padded absorbing numerical boundary, not an extra intracavity slit.
         edge = np.maximum(0, (np.abs(self.x_um)-.42*c.window_width_um)/(.08*c.window_width_um))
-        self.edge = np.exp(-.2 * edge**4 * c.temporal_substeps)
+        self.edge = (np.exp(-.2 * edge**4 * c.temporal_substeps)
+                     if self.test_options["passive_losses_enabled"] else np.ones(c.nx))
         seeds = np.random.SeedSequence(c.seed).spawn(3)
         self.rng_initial, self.rng_plus, self.rng_minus = [np.random.default_rng(s) for s in seeds]
         shape = (c.nz, c.nx)
@@ -186,13 +229,7 @@ class TravelingWaveSolver:
                                / (2*self.kvac*c.effective_index))
         left_steps, right_steps = c.delay_steps
         bypass = c.arm_mode == "delay_only"
-        if bypass or not c.temporal_filter_enabled:
-            kernel = None
-        else:
-            omega = 2*np.pi*np.fft.fftfreq(c.filter_taps, d=c.dt_ps)
-            response = np.exp(-.5*(omega/(2*np.pi*c.filter_bandwidth_thz))**2
-                              - .5j*c.grating_gdd_ps2*omega**2)
-            kernel = np.fft.fftshift(np.fft.ifft(response))
+        kernel = temporal_kernel(c, self.test_options["passive_losses_enabled"])
         # Material planes lie at section centers. The extra K-1 samples in
         # each arm represent the two half-section transits at that chip facet.
         self.arm_maps = {}
@@ -311,6 +348,38 @@ class TravelingWaveSolver:
         return np.fft.ifft(np.fft.fft(e)*self.arm_transfer(b_m)) * np.exp(
             .5j*self.kvac*c_inv_m*(self.x_um*1e-6)**2)
 
+    def update_parameters(self, updates):
+        """Change only approved operating parameters at a paused RT boundary."""
+        if not isinstance(updates, dict) or set(updates)-CONTINUABLE_PARAMETERS:
+            raise ValueError("Only the six operating parameters may change on Continue")
+        candidate = Configuration.from_dict({**self.config.to_dict(), **updates})
+        changed = {key: {"old": getattr(self.config, key), "new": getattr(candidate, key)}
+                   for key in updates if getattr(self.config, key) != getattr(candidate, key)}
+        if not changed:
+            return {"updated": {}, "filter_history_padded_samples": 0}
+        if self.step_number % self.config.roundtrip_steps:
+            raise ValueError("Operating parameters may change only at a round-trip boundary")
+        # Validate and allocate everything before touching live state.
+        replacement, padded = None, 0
+        if ("grating_gdd_ps2" in changed and candidate.arm_mode != "delay_only"
+                and candidate.temporal_filter_enabled):
+            retained = len(self.left.history)+len(self.left.buffer)
+            replacement, padded = self.left.with_kernel(temporal_kernel(candidate, self.test_options["passive_losses_enabled"]))
+            # Pre-start inputs are known zeros, not missing measured history.
+            padded = min(padded, max(0, self.step_number-retained))
+        event = {"step": self.step_number,
+                 "time_ns": self.step_number*self.config.dt_ps/1000,
+                 "changes": changed, "filter_history_padded_samples": padded,
+                 "filter_history_padding_ps": padded*self.config.dt_ps}
+        if replacement is not None:
+            self.left = replacement
+        self.config = candidate
+        self.parameter_changes.append(event)
+        self._analysis_cache = None
+        return {"updated": changed, "filter_history_padded_samples": padded,
+                "filter_history_padding_ps": padded*self.config.dt_ps,
+                "grating_filter_active": candidate.arm_mode != "delay_only" and candidate.temporal_filter_enabled}
+
     def advance_roundtrips(self, n_roundtrips=1, *, progress=None):
         """Advance a complete increment in one engine call (default: one RT)."""
         if isinstance(n_roundtrips, bool) or not isinstance(n_roundtrips, int) or not 1 <= n_roundtrips <= 10000:
@@ -334,7 +403,9 @@ class TravelingWaveSolver:
         tau = np.where(gain, c.gain_recovery_ps, c.absorber_recovery_ps/bias_scale**2)
         sat = np.where(gain, c.gain_saturation_ps, c.absorber_saturation_ps)
         target = np.where(gain, self.pump, 0.0) * self.stripe
-        alpha = np.where(gain, c.alpha_gain, c.alpha_absorber)
+        enabled = np.where(gain, self.test_options["gain_enabled"], self.test_options["absorber_enabled"])
+        passive = self.test_options["passive_losses_enabled"]
+        alpha = np.where(gain, c.alpha_gain, c.alpha_absorber)*enabled
         for _ in range(steps):
             left_out = self.minus[0].copy()
             right_out = self.plus[-1].copy()
@@ -344,12 +415,13 @@ class TravelingWaveSolver:
             if c.arm_mode == "full" and c.optics_geometry is None:
                 left_in *= np.exp(.5j*self.kvac*c.left_c_inv_m*(self.x_um*1e-6)**2)
                 right_before_coupler *= np.exp(.5j*self.kvac*c.right_c_inv_m*(self.x_um*1e-6)**2)
-            reflectivity = .995 if c.arm_mode == "full" else 1.0
+            reflectivity = .995 if c.arm_mode == "full" and passive else 1.0
             left_in *= math.sqrt(reflectivity)
-            output = math.sqrt(c.output_fraction) * right_before_coupler
-            right_in = math.sqrt((1-c.output_fraction)*reflectivity) * right_before_coupler
+            extract = c.output_fraction if passive else 0
+            output = math.sqrt(extract) * right_before_coupler
+            right_in = math.sqrt((1-extract)*reflectivity) * right_before_coupler
             intensity = np.abs(self.plus)**2 + np.abs(self.minus)**2
-            stim = intensity/sat
+            stim = intensity/sat*enabled
             # Exact frozen-field solution of local population equation.
             rate = 1/tau + stim
             drive = target/tau + np.where(gain, 0, stim)
@@ -359,9 +431,9 @@ class TravelingWaveSolver:
             mid = .5*(old_carriers+self.carriers)
             local_gain = np.where(gain, c.gain_coefficient_mm*(mid-.3),
                                   -c.absorption_coefficient_mm*bias_scale*(1-mid))
-            local_gain = local_gain*self.stripe-c.internal_loss_mm
-            # Out-of-stripe material is lossy; actual guiding/cladding is unknown.
-            local_gain -= (1-self.stripe)*3.0
+            local_gain = local_gain*self.stripe*enabled
+            if passive:
+                local_gain -= c.internal_loss_mm+(1-self.stripe)*3.0
             factor = np.exp(.5*dz*(local_gain - 1j*alpha*local_gain))
             head = self.step_number % c.temporal_substeps
             source_plus = self.plus_history[head] if c.temporal_substeps > 1 else self.plus
@@ -492,6 +564,8 @@ class TravelingWaveSolver:
         return {
             "config": c.to_dict(), "derived": c.derived(), "solver": SOLVER_VERSION,
             "environment": self.environment, "replay_warning": self.replay_warning,
+            "test_options": self.test_options,
+            "parameter_changes": list(self.parameter_changes),
             "optical_arm_maps_si": self.arm_maps, "spatial_warnings": self.spatial_warnings,
             "mirror_profile_reference": "outgoing facet samples transformed to mirror; time window referenced to facet, no half-arm temporal filter assumption" if self.mirror_operators else "legacy midpoint proxy",
             "step": self.step_number, "roundtrip": self.step_number//len(power),
@@ -526,7 +600,8 @@ class TravelingWaveSolver:
         arrays = {name: getattr(self, name) for name in
                   ["plus", "minus", "carriers", "output", "output_power", "profiles", "profile_sums", "last_fields", "moment_sums", "moments", "plus_history", "minus_history", "rf_history", "rf_filter_history", *captures.ARRAYS, *nearfield.ARRAYS, "probe_traces", *mirror_screen.ARRAYS]}
         metadata = {"solver": SOLVER_VERSION, "schema": 3, "config": self.config.to_dict(),
-                    "environment": self.environment,
+                    "environment": self.environment, "parameter_changes": self.parameter_changes,
+                    "test_options": self.test_options,
                     "step_number": self.step_number, "history": self.history, "rng": {}, "arms": {},
                     "rf_windows": self.rf_windows, "capture_events": self.capture_events,
                     "capture_roundtrip": self.capture_roundtrip, "capture_start_step": self.capture_start_step,
@@ -570,7 +645,7 @@ class TravelingWaveSolver:
             config = Configuration.from_dict(meta["config"])
             if (legacy or previous) and config.temporal_substeps != 1:
                 raise ValueError("Old checkpoint cannot contain section-delay histories")
-            solver = cls(config, _restoring=True)
+            solver = cls(config, _restoring=True, test_options=meta.get("test_options"))
             if meta.get("environment") != solver.environment:
                 solver.replay_warning = "Checkpoint environment differs; bitwise replay is not guaranteed. Saved: " + json.dumps(meta.get("environment"))
             if legacy:
@@ -644,6 +719,20 @@ class TravelingWaveSolver:
                         raise ValueError("Invalid arm cache index")
                     arm.cache[:] = cache
                     arm.cache_index = index
+            changes = meta.get("parameter_changes", [])
+            if not isinstance(changes, list) or any(
+                not isinstance(event, dict) or type(event.get("step")) is not int
+                or not 0 <= event["step"] <= solver.step_number
+                or not isinstance(event.get("changes"), dict)
+                or set(event["changes"])-CONTINUABLE_PARAMETERS for event in changes):
+                raise ValueError("Invalid checkpoint operating-parameter history")
+            for event in changes:
+                for pair in event["changes"].values():
+                    if (not isinstance(pair, dict) or set(pair) != {"old", "new"}
+                            or any(isinstance(v, bool) or not isinstance(v, (int, float))
+                                   or not math.isfinite(v) for v in pair.values())):
+                        raise ValueError("Invalid checkpoint operating-parameter values")
+            solver.parameter_changes = changes
             probes.restore(solver, data, meta)
             mirror_screen.restore(solver, data, meta)
             return solver

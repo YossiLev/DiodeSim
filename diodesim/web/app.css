@@ -37,7 +37,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{ou
 :root[data-calculating] .sidebar{background:#6e2d08}
 
 /* Independent optical geometry workbench. */
-.optics-view #simulation-actions,.optics-view #simulation-runbar,.optics-view #model-notice,.optics-view #saved-panel{display:none}
+.optics-view #simulation-runbar,.optics-view #model-notice,.optics-view #saved-panel{display:none}
 .optics-tools{flex-wrap:wrap;margin:16px 0}
 .optics-subhead{margin:12px 0 0;border-top:1px solid var(--line);padding-top:14px}
 .optics-drawing{display:block;width:100%;height:350px;touch-action:pan-y}
@@ -73,3 +73,8 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{ou
 /* Run statistics remain below all navigation information, also on narrow screens. */
 .sidebar-run{font-variant-numeric:tabular-nums}
 @media(max-width:760px){.sidecard.sidebar-run{display:block}}
+
+/* Persistent run controls above the menu, statistics directly below it. */
+.sidebar #simulation-actions{display:grid;gap:8px;margin:0}
+.sidebar #simulation-actions button{width:100%;white-space:normal}
+@media(max-width:760px){.sidebar #simulation-actions{grid-template-columns:repeat(auto-fit,minmax(130px,1fr))}}

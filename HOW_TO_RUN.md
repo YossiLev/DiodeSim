@@ -153,7 +153,7 @@ and disappear on replacement, new-run/load/import or server shutdown. The optica
 snapshot view. Exterior slice positions work during playback; gray marks unavailable
 fields and existing lens/reconstruction limits still apply.
 
-The updated native engine uses ABI 11. Rebuild with
+The updated native engine uses ABI 12. Rebuild with
 `.venv/bin/python -m diodesim.build_native`, restart the server, and hard-refresh
 (Ctrl+Shift+R) to load the controls.
 
@@ -172,7 +172,7 @@ is not resolved. The phase reference stays fixed during playback.
 
 Old saved intensity captures do not contain phase. Choose Current state or advance
 a complete round trip to collect it. Existing temporary movies are replaced when
-the server restarts. Native ABI 11 is required: rebuild with
+the server restarts. Native ABI 12 is required: rebuild with
 `.venv/bin/python -m diodesim.build_native`, restart and Ctrl+Shift+R.
 
 ### Local diode time traces in Output diagnostics
@@ -188,7 +188,7 @@ Checkpoints preserve positions and their full-resolution time records; old
 checkpoints collect fresh data. New runs use default positions. The plots show
 a full most-recent RT, independent of the three frozen snapshot moments.
 
-Rebuild the native engine for ABI 11 with `.venv/bin/python -m diodesim.build_native`,
+Rebuild the native engine for ABI 12 with `.venv/bin/python -m diodesim.build_native`,
 then restart the server and hard-refresh the browser. No new dependencies.
 
 ### Fourier-screen overlay at the end mirrors
@@ -201,4 +201,42 @@ at the two planes; it does not rescale one curve to match the other's width.
 Other observation channels retain a single profile. Both curves use the same RT
 averaging window. Old checkpoints need a complete newly calculated RT before
 this extra profile is available. No actual mirror transmission is added to the
-cavity. Native ABI 11 requires rebuilding, restarting the server and refreshing.
+cavity. Native ABI 12 requires rebuilding, restarting the server and refreshing.
+
+
+### Adjusting a paused run
+
+Six marked Experiment setup fields apply on **Continue**: gain current, reverse
+bias, output fraction, grating GDD, gain recovery and absorber recovery. Edit them
+while paused; the notice lists pending changes. Continue applies those six fields
+and advances the existing state. All other setup edits require Start new run.
+Save a checkpoint after changes to preserve the active values and change history.
+
+A GDD change updates the current left-arm filter without changing arm delays. If
+an enlarged filter needs older beam history that was not retained, a message
+reports the zero-filled prefix and resulting transient. GDD remains bypassed if
+the current run bypasses temporal filtering. Restart the Python server and refresh
+the browser for this feature; the native ABI remains11, with no new C rebuild.
+
+### Single-pulse verification workflow
+
+Open **07 Single-pulse test bench**. Fill the pulse definition and pJ conversion
+scale, choose initial z/direction and interaction switches, then Create/reset.
+The active cavity configuration is copied into a separate test worker. All losses
+and material switches initially off provides a clean propagation baseline.
+
+Advance steps (one step=the displayed solver Δt) or advance one RT. Repeat without
+reinitializing. Inspect original/current pulse at different x values; use peak
+alignment or manual shift and a zoom window to compare shapes on the same scale.
+The energy cards show a conversion-based numerical estimate; the carrier image
+shows the current instantaneous N throughout gain and absorber. The main sidebar
+buttons and main run are separate. Test definitions/switches need Create/reset.
+
+The main material model remains uncalibrated and not energy conservative between
+carriers and photons. The pJ conversion does not change that. Finite filter/window
+errors are deliberately visible rather than normalized away. Test pulse records
+are temporary, with one initial intensity disk map (8*Nt*Nx bytes).
+
+Rebuild with `.venv/bin/python -m diodesim.build_native` (ABI12), restart the Python
+server, then hard-refresh the browser. Ordinary main-run switches default to the
+original full gain/absorber/passive behavior.

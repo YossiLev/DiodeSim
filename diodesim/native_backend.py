@@ -17,7 +17,7 @@ class Arm(ct.Structure):
 
 class State(ct.Structure):
     _fields_ = [(name, ct.c_int) for name in ("nx", "nz", "nt", "threads", "substeps", "capture_bins",
-                                            "near_stride", "near_slots", "geometry", "record_count")] + [
+                                            "near_stride", "near_slots", "geometry", "record_count", "lossless")] + [
         ("step", ct.c_int64)] + [(name, ct.c_double) for name in
         ("dt", "dz", "noise", "extract", "dx")] + [
         ("a", ct.c_void_p * 47), ("arms", Arm * 2), ("rng", ct.c_void_p * 2), ("call", CALLBACK)]
@@ -41,7 +41,7 @@ def load_library():
         abi = None
     if abi is not None:
         abi.restype = ct.c_int
-    if abi is None or abi() != 11:
+    if abi is None or abi() != 12:
         if mode == "c":
             raise RuntimeError("C engine interface differs; rebuild with this Python interpreter")
         return None
@@ -66,13 +66,15 @@ def advance(solver, steps, progress=None):
     def grid(value):
         return np.ascontiguousarray(np.broadcast_to(value, shape), dtype=np.float64)
 
+    enabled = np.where(gain, solver.test_options["gain_enabled"], solver.test_options["absorber_enabled"])
+    passive = solver.test_options["passive_losses_enabled"]
     constants = [grid(1/np.where(gain, c.gain_recovery_ps, c.absorber_recovery_ps/bias**2)),
-        grid(np.where(gain, c.gain_saturation_ps, c.absorber_saturation_ps)),
+        grid(np.where(enabled, np.where(gain,c.gain_saturation_ps,c.absorber_saturation_ps), np.inf)),
         grid(np.where(gain, solver.pump/c.gain_recovery_ps, 0)*solver.stripe),
-        grid(~gain), grid(np.where(gain, c.alpha_gain, c.alpha_absorber)),
-        grid(np.where(gain, c.gain_coefficient_mm, c.absorption_coefficient_mm*bias)*solver.stripe),
-        grid(np.where(gain, -.3*c.gain_coefficient_mm, -c.absorption_coefficient_mm*bias)*solver.stripe
-             - c.internal_loss_mm-(1-solver.stripe)*3)]
+        grid(~gain), grid(np.where(gain, c.alpha_gain, c.alpha_absorber)*enabled),
+        grid(np.where(gain, c.gain_coefficient_mm, c.absorption_coefficient_mm*bias)*solver.stripe*enabled),
+        grid(np.where(gain, -.3*c.gain_coefficient_mm, -c.absorption_coefficient_mm*bias)*solver.stripe*enabled
+             - (c.internal_loss_mm+(1-solver.stripe)*3 if passive else 0))]
     x = solver.x_um*1e-6
     phase = lambda value: (np.ones(c.nx, dtype=complex) if c.arm_mode == "delay_only" or c.optics_geometry is not None
                            else np.exp(.5j*solver.kvac*value*x*x))
@@ -97,10 +99,10 @@ def advance(solver, steps, progress=None):
     threads = int(os.environ.get("DIODESIM_THREADS", str(min(6, os.cpu_count() or 1))))
     if not 1 <= threads <= 32:
         raise ValueError("DIODESIM_THREADS must be from 1 to 32")
-    state = State(record_count=len(sink.starts) if sink is not None else 0, geometry=int(bool(solver.mirror_operators)), capture_bins=len(solver.capture_scores), substeps=c.temporal_substeps, threads=threads, nx=c.nx, nz=c.nz, nt=c.roundtrip_steps, step=solver.step_number,
+    state = State(lossless=int(not passive), record_count=len(sink.starts) if sink is not None else 0, geometry=int(bool(solver.mirror_operators)), capture_bins=len(solver.capture_scores), substeps=c.temporal_substeps, threads=threads, nx=c.nx, nz=c.nz, nt=c.roundtrip_steps, step=solver.step_number,
                   near_stride=solver.near_stride, near_slots=len(solver.near_trace),
                   dt=c.dt_ps, dz=c.length_mm/c.nz, noise=c.noise_amplitude,
-                  extract=c.output_fraction, dx=c.window_width_um/c.nx)
+                  extract=c.output_fraction if passive else 0, dx=c.window_width_um/c.nx)
     for i, a in enumerate(arrays):
         state.a[i] = a.ctypes.data
     arms = [solver.left, solver.right]

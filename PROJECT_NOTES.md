@@ -1,6 +1,6 @@
 # DiodeSim — project and physics handoff
 
-Last updated: 2026-12-16 (Asia/Jerusalem).
+Last updated: 2026-12-17 (Asia/Jerusalem).
 
 ## Purpose and current stage
 
@@ -1802,3 +1802,276 @@ Outstanding / next steps:
   sampling and ideal unlimited lens/screen apertures require convergence checks.
 - This is a phase-sensitive camera diagnostic, not a phase-retrieval algorithm.
   Existing physics calibration/conservation/coherent-grating proposals remain.
+
+
+## Apply six operating parameters on Continue — 2026-12-17
+
+User requested editing six non-geometrical parameters while paused, replacing
+active values on Continue without resetting the simulation. Implemented whitelist:
+gain_current_a, absorber_bias_v, output_fraction, grating_gdd_ps2,
+gain_recovery_ps and absorber_recovery_ps. This supersedes earlier statements
+that all Setup edits require a new run.
+
+Completed:
+
+- Six existing Setup controls now explicitly say “Applies on Continue”. A global
+  notice lists pending operating edits, or explains the permitted changes.
+  Continue reads only these six controls, posts them with the RT increment to
+  `/api/advance`, and explains applied changes. Other draft changes (including
+  invalid structural drafts) remain for Start new run and do not enter this API
+  update. Imported/reset drafts can also change these six values on Continue;
+  user sees the pending list. Existing state keeps its geometry/orientation/grid,
+  timing, step, fields, carriers, RNG streams, observation records and probe setup.
+- `TravelingWaveSolver.update_parameters` validates the entire candidate config
+  against the active structural settings, rejects all non-whitelisted updates,
+  and applies changes only at RT boundaries. Validation/filter allocation occur
+  before state mutation. Invalid update/increment does not advance or alter state.
+  API requests omitting `updates` retain previous behavior. Continue with no changed
+  operating values leaves the existing configuration/filter untouched.
+- Gain current changes the pump equilibrium dynamically; N is not reset. Bias and
+  recovery affect subsequent carrier/gain/absorption updates using existing model
+  laws. Output fraction changes at the output interaction. Native calls rebuild
+  their coefficient grids from active config, so both backends use new values.
+- Grating GDD rebuilds the active left temporal FIR and invalidates its derived
+  filtered cache. `DelayArm.with_kernel` preserves chronological raw stored fields
+  and repartitions the pure-delay buffer/history for the new center-compensated
+  impulse length. The physical/group arm delay and full RT step count remain fixed.
+  Shorter impulse windows use retained history exactly. Longer windows can require
+  older samples no longer retained: only this missing prefix is zero-filled; UI
+  reports its count and ps span as a switching transient. Pre-simulation history
+  is known zero and is not reported as lost. This is not exact reconstruction of
+  unavailable old fields. If temporal filtering/delay-only mode bypasses GDD, the
+  new value is stored but stays inactive; UI explicitly says so. Modes are not
+  toggled, spatial operators and the right-arm delay/filter stay unchanged.
+- Active configuration and checkpoint metadata now retain `parameter_changes`
+  (step/time, old/new values and history padding). Snapshots/exported traces expose
+  the log. Older checkpoints default to empty history. Archive layout/schema and
+  native ABI11 remain unchanged. Checkpoint continuation of resized FIR caches,
+  buffer indices, kernel coefficients and RNGs is deterministic in the same backend.
+- README/MODEL/HOW_TO_RUN updated. Restart Python server and hard-refresh browser;
+  no C rebuild needed. User server/runs were not restarted or modified.
+
+Verification:
+
+- Full regression suite: **142 passed in86.57s**, DIODESIM_THREADS=2, with
+  isolated HTTP socket permission.
+- Seven new numerical tests passed: both backends preserve all dynamic arrays,
+  RNGs/indices on coefficient changes; chronological arm remapping and explicit
+  missing prehistory; both signs of GDD with larger tap counts; unchanged arm/RT
+  delays; Python/C trajectory agreement; exact checkpoint continuation after
+  parameter changes; invalid/structural updates are atomic; bypass and mid-RT rules.
+- API test covers invalid updates/increment preserving config/step/status and all
+  six changes applying on the next advance. Existing progress mocks remain valid
+  for API callers omitting updates.
+- Isolated browser passed simulation, optics and movie workflows; added checks
+  change gain current on Continue while a structural nz edit remains unapplied,
+  pending notice clears after the completed RT and change history is published.
+  No JS exceptions. Logs `/tmp/diodesim-movie-20261210-alagrdl1`.
+- Node client progress, slice phase, carrier map, phase colors and optics tests,
+  JS syntax and `git diff --check` pass.
+
+Outstanding / next steps:
+
+- User review on a developed pulse train. Larger-GDD history padding can produce
+  a short transient; a continuously recorded longer raw prehistory would be needed
+  to remove that limitation for arbitrary filter growth. No hidden full history
+  allocation or simulated settling rounds were introduced.
+- Existing RF/beam histories and 20-RT timing blocks continue across operating
+  changes, so those windows can span multiple settings. The recorded change-step
+  log supplies provenance; currently no dedicated UI history plot.
+- Physical conservation/calibration and coherent-grating work remain open. These
+  operating controls modify the current provisional normalized model only.
+
+## Sidebar controls, menu order and average RT time — 2026-12-17
+
+Completed user layout request:
+
+- Moved the existing Start new run / Pause / Continue button group into the
+  navigation pane immediately above 01 Cavity overview. Reused IDs/handlers,
+  without duplicate buttons. Sidebar controls remain available in Optics view
+  as well; removed the old Optics-specific rule that hid this button group.
+- Moved the round-trip count/timing card immediately below the complete menu.
+  Swapped and renumbered the last entries:05 Optics test bed,06 Sweeps & comparison.
+  Statistics are thus below06 Sweeps, as the final item in the reordered menu.
+- Completed timing shows “<20-RT seconds> s · <seconds/20> s / RT average”. Both
+  values derive from the same completed20-RT block and retain existing update
+  cadence. No extra live calculation or backend/API changes.
+- Desktop buttons stack at full sidebar width. Narrow screens use a wrapping
+  grid, including larger-text preference. Existing sticky independently scrollable
+  desktop sidebar and narrow-screen visible statistics remain.
+
+Verification: Node client progress/timing test checks12.5 s →0.625 s/RT and still
+verifies scalar progress does not redraw graphs. Isolated browser simulation,
+Optics and movie workflows all passed with no JS exceptions; added checks verify
+button/menu/statistics DOM order, unique controls and reordered links, and updated
+Optics test verifies persistent controls. Existing narrow/large-text checks pass.
+Inspected `/tmp/diodesim-mirror-screen-browser.png` showing the new sidebar.
+Logs `/tmp/diodesim-movie-20261210-xydod4z_`. JS syntax and `git diff --check` pass.
+
+Client-only change: Ctrl+Shift+R to activate, no server restart or C rebuild.
+User server/runs untouched. No new outstanding issues. Next: user review of layout;
+previous physical-model calibration and GDD prehistory limitations remain.
+
+## Requested deterministic single-pulse test bench — 2026-12-17 (clarification pending)
+
+New user request, not implemented yet: add a separate navigation page to define
+one test pulse, advance an exact selectable number of solver time steps repeatedly,
+and compare immutable initial vs current pulse, including energies and temporal
+lineouts at arbitrary selectable x. Allow display-only temporal alignment without
+independent amplitude normalization. Show current gain/absorber carriers; provide
+independent gain/absorber enable controls. Start from diode equilibrium. Pulse
+controls requested: Gaussian temporal width in ps, horizontal width in µm at the
+diode, horizontal TEM/Hermite–Gaussian orders0–3, longitudinal center, pulse energy
+in pJ. Multiple/colliding pulses are explicitly later scope.
+
+Reviewed existing solver/arm-delay, worker, server, carrier initialization and movie
+paths. Proposed independent test solver/worker and configuration snapshot copied
+from the active cavity, preserving the main simulation. Proposed noise off for
+deterministic tests, immutable initial field reference, display-only x/time-shift
+controls, shared intensity scale, and incremental finest-dt stepping.
+
+Three clarification questions have been sent via async input; answers not yet
+received. Do not treat proposed defaults as confirmed:
+
+1. Energy units: current solver fields/saturations are normalized, not physically
+   calibrated, and carrier/photon conservation is not enforced. Ask normalized
+   energy first versus explicit user-supplied field-to-energy conversion for
+   provisional pJ labels. A conversion scale alone does NOT calibrate nonlinear
+   response or repair conservation. Do not silently label normalized energy pJ.
+2. Pulse definitions: propose intensity temporal FWHM, lateral Gaussian-envelope
+   1/e² intensity radius at the diode entrance, horizontal Hermite–Gaussian0–3.
+   Ask whether initial pulse should come from the left with selectable facet
+   arrival time, versus either direction and arbitrary position in the cavity.
+3. Baseline/toggles: propose pumped no-light steady-state gain N and unbleached
+   absorber N (existing initialization), not thermal equilibrium or optical
+   transparency. Disabled material sections would lose stimulated gain/absorption
+   and associated phase, retaining diffraction/delay/passive loss. Ask whether
+   user instead wants passive losses disabled for a lossless propagation test.
+
+Important implementation questions after answers: energy accounting for material
+planes/substep histories vs external pure-delay/FIR storage (derived caches/history
+must not be double-counted); consistent initialization of a pulse in arm buffers
+with lumped ABCD/dispersion, requested spatial reference, partial temporal windows;
+carrier action switches must affect BOTH field interaction and stimulated carrier
+rates. Merely setting gain/absorption coefficients to zero while leaving carrier
+saturation active is not a physical bypass. Existing normalized-model limitations
+must remain explicit in this physics-verification tool.
+
+No application implementation changes or tests in this discussion turn. Main
+server/runs untouched. Next: obtain the three answers, then implement the isolated
+bench and verify Gaussian/HG normalization, deterministic step continuation,
+energy/shape comparisons, toggles, state isolation and browser workflow.
+
+## Independent single-pulse test bench implemented — 2026-12-17
+
+Clarifications received, superseding the preceding pending entry:
+
+- Include explicit conversion scale for provisional pJ values.
+- Allow initial position anywhere in either arm or diode and either direction.
+- Permit passive losses off as well as material gain/absorber off for lossless tests.
+
+Completed:
+
+- New menu07 Single-pulse test bench, independent lazy numerical worker, using
+  a copy of the active main cavity config (not its fields or uncommitted draft).
+  Main run/sidebar controls remain separate. Creating/resetting or stepping a
+  test never mutates main fields, time, parameters, carriers, RNGs or saved runs.
+- Definition: temporal intensity FWHM ps, Gaussian-envelope1/e² intensity radius
+  µm, horizontal HG0–3 (TEM00/10/20/30), pulse pJ and explicit scale in
+  W/(µm·a.u.), z from left facet in mm and rightward/leftward branch. Negative z
+  is left arm; z>chip length is right arm. Mirror/delay-derived position bounds.
+  Duration spans>=2dt and<=T/8; warns below8 samples/FWHM, wide/truncated modes,
+  inaccurate finite-window input-mode fit and section-grid z placement limits.
+- Bias-equilibrium initial N uses the existing pumped dark gain / unbleached
+  absorber initialization. Noise disabled. Default gain, absorber and passive
+  switches all off. Enable gain only, absorber only, both, or passive separately.
+  Switches/pulse definition apply on Create/reset, not midway through a test.
+- Production solver now accepts optional test_options (gain_enabled,
+  absorber_enabled,passive_losses_enabled), default all true. Disabled sections
+  zero BOTH stimulated carrier terms and optical gain/absorption/associated phase;
+  electrical pump/recovery remains. Passive off removes mirror, output extraction,
+  internal/out-of-stripe and edge losses, plus temporal Gaussian attenuation.
+  Spatial diffraction/ABCD and grating GDD remain. Test switches checkpoint as
+  optional metadata; old files load with normal full interaction. No new arrays
+  or schema change in ordinary checkpoints. Test page itself is temporary and
+  has no portable test-checkpoint UI in this version.
+- Beam initialization fills the existing complex fields, section histories and
+  arm rings. HG mode includes alternating phase lobes, with free diffraction from
+  the appropriate material entry. Raw arm fields are least-squares preimages of
+  the configured spatial map to the requested incoming HG; finite-window residuals
+  >1% warn. Filter overlap is seeded from continuation of that pulse envelope.
+  Arms remain facet-referred lumped maps; no local field between lenses is claimed.
+- Unique numerical state has exactly Nt residence cells: each material direction
+  contributes(nz−1)*K+1, each arm pure-delay length+half FIR compensation (including
+  its K−1 entry compensation). Latest material duplicates, unused terminal history,
+  older FIR overlap and look-ahead cache are not additional beam energy.
+  Initialize once to requested pJ via scale*sum(|E|²)*dx*dt. Result is labeled a
+  numerical stored-field estimate, not calibrated EM energy including dispersive
+  filter storage. Gain model still lacks carrier/photon conservation. No evolved
+  renormalization hides finite-filter/projection errors. Zero-GDD identity/unitary
+  cases conserve the estimate to roundoff, including K1/2/4.
+- Immutable original intensity is float64 temporary disk mmap[Nt,Nx], removed on
+  replacement/shutdown; storage8*Nt*Nx bytes. Current data read from unique solver
+  storage. Full initial/current pJ and ratio, current step/dt/elapsed time, mean
+  section populations, full-resolution current diode N map and section boundary.
+- Advance N exact finest-dt steps repeatedly, one RT, or Pause test (safe256-step
+  batches, not necessarily RT boundary). Reaching a target pauses automatically.
+  Progress carries scalars, final snapshots only publish when stopped/inspected.
+- Choose arbitrary x (actual nearest represented x shown); readonly lineout/shift
+  queries do not advance. Shared W/µm vertical scale, initial solid/current dashed,
+  no independent normalization. Manual shift/align-peak shortest circular shift.
+  20/100/500ps zoom around initial center (wraps cavity seam) or full unfolded RT;
+  segments are +z diode,right arm,−z diode,left arm. Fine samples preserved in zoom;
+  long chart transport retains extrema without changing stored full-time fields.
+  Small chart ordinate ticks now retain sufficient decimal precision for physical
+  power-density values (avoids multiple nonzero ticks rounding to zero).
+- New files `beam_test.py`, `web/beam-test.js`, `tests/test_beam_test.py`.
+  API GET /api/test/state?since_snapshot=..., POST /api/test/initialize,
+  /advance,/pause,/lineout. Lazy worker serviced independently; application shutdown
+  closes it before its parent-owned temporary directory. Invalid initialization
+  leaves an existing test intact. Active test rejects edits except pause/inspect.
+- **Native ABI12**, c-fftw-cpu-12; added scalar lossless flag to State for mirror
+  losses; wrapper supplies appropriate carrier/gain/phase grids and output fraction.
+  C library rebuilt on this computer. Main defaults preserve existing behavior.
+  README/MODEL/HOW_TO_RUN describe workflow, conventions and numerical limits.
+  Restart server + Ctrl+Shift+R to activate; other computers must rebuild native.
+
+Verification:
+
+- Full suite: **163 passed in62.17s**, DIODESIM_THREADS=2, with isolated HTTP sockets.
+  Includes20 new numerical test cases plus HTTP workflow, previous features and
+  default production backends. After final carrier-display precision refinement,
+  all20 test-bench numerical cases passed again in1.99s.
+- Tests cover requested initial pJ; shared unchanged scales; mode orders0–3,
+  inside/left/right placement; both directions and K1/2/4; exact storage sample
+  count; lossless one-RT conservation; gain depletion/energy increase and absorber
+  bleaching/energy loss; independent incremental stepping; readonly x/shift;
+  reference immutability; invalid spec preservation; zero-GDD full-arm unitary
+  behavior; Python/C agreement; test-switch checkpoint replay.
+- HTTP verifies main snapshot unchanged throughout creation, multiple advances,
+  x/shift queries, invalid replacement and pause during long test; unchanged
+  revision omits snapshots. Browser exercises Create→Advance→change x→Align→Advance,
+  energy ratio, main step isolation, three viewport widths/large text, and physical
+  axis labels. Existing main/optics/movie workflows all pass, no JS exceptions.
+  Final logs `/tmp/diodesim-movie-20261210-_zr4ynl8`; screenshot inspected at
+  `/tmp/diodesim-beam-test-browser.png` (earlier logs5gkjs53k also pass).
+- Node progress, slice phase, carrier map and JS syntax checks pass. Diff whitespace
+  check passes for implementation files. User's NOTES_TO_MYSELF.md has an unrelated
+  pre-existing trailing space; it was excluded from that check and not modified.
+
+Outstanding / suggested next steps:
+
+- User inspect first the default lossless delay-only/zero-GDD reference, then gain
+  and absorber separately, then full optics/dispersion with grid convergence.
+- Numerical stored-field energy is deliberately not claimed to include exact
+  dispersive-filter energy or cure uncalibrated carrier/photon rates. The supplied
+  conversion makes pJ labels explicit, not experimentally calibrated physics.
+- Finite-window HG preimage may be poorly represented for some optical maps;
+  warnings report residual. Arm field coordinates and z placement limitations
+  should be respected in comparisons. No explicit lab-plane reconstruction added.
+- Initial/canonical diagnostics can add significant memory/work for the largest
+  grids and temporary disk for the original map. Profile if this on-demand tool
+  becomes a bottleneck; no extra allocation in normal main simulations.
+- Multi-pulse/collision initialization and portable test-run save/resume UI remain
+  future scope. Existing carrier conservation/calibration/coherent-grating work
+  remains open.

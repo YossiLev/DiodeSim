@@ -165,6 +165,40 @@ def main():
     Path("/tmp/diodesim-mirror-screen-browser.png").write_bytes(base64.b64decode(screenshot["data"]))
     edit("observation","left_in","change")
     assert evaluate('document.getElementById("mirror-screen-legend").hidden')
+    # Independent deterministic single-pulse bench; main state is untouched.
+    main_step=evaluate('state.snapshot.step')
+    evaluate('location.hash="beamtest"')
+    wait('!document.getElementById("beamtest").hidden && typeof DiodeBeamTest!=="undefined"')
+    edit("test-duration",20)
+    edit("test-energy",9)
+    edit("test-position",-10)
+    edit("test-order",2,"change")
+    evaluate('document.getElementById("test-create").click()')
+    wait('!!DiodeBeamTest.getState() && !document.getElementById("test-advance").disabled')
+    assert evaluate('DiodeBeamTest.getState().initial_energy_pj') > 8.999999
+    assert evaluate('DiodeBeamTest.getState().step') == 0
+    edit("test-steps",17)
+    evaluate('document.getElementById("test-advance").click()')
+    wait('DiodeBeamTest.getState()?.step===17 && !document.getElementById("test-advance").disabled')
+    assert abs(evaluate('DiodeBeamTest.getState().energy_ratio')-1)<1e-10
+    edit("test-x",80,"change")
+    wait('DiodeBeamTest.getState()?.requested_x_um===80')
+    assert evaluate('DiodeBeamTest.getState().step') == 17
+    evaluate('document.getElementById("test-align").click()')
+    wait('!document.getElementById("test-align").disabled')
+    assert evaluate('DiodeBeamTest.getState().step') == 17
+    evaluate('document.getElementById("test-advance").click()')
+    wait('DiodeBeamTest.getState()?.step===34 && !document.getElementById("test-advance").disabled')
+    assert evaluate('state.snapshot.step') == main_step
+    for width in [1700,1100,390]:
+        call("Emulation.setDeviceMetricsOverride", {"width":width,"height":1200,"deviceScaleFactor":1,"mobile":False})
+        assert not evaluate('document.documentElement.scrollWidth>innerWidth+2'), width
+    call("Emulation.setDeviceMetricsOverride", {"width":1700,"height":1500,"deviceScaleFactor":1,"mobile":False})
+    evaluate('document.getElementById("beamtest").scrollIntoView()')
+    labels=evaluate('(()=>{const ctx=document.getElementById("test-chart").getContext("2d"),original=ctx.fillText;const labels=[];ctx.fillText=function(text,x,y,...rest){if(Math.abs(x-(62*textScale-9))<.1)labels.push(text);return original.call(this,text,x,y,...rest);};try{DiodeBeamTest.redraw();}finally{ctx.fillText=original;}return labels;})()')
+    assert len(set(labels))>=4, labels
+    screenshot=call("Page.captureScreenshot", {"format":"png"})
+    Path("/tmp/diodesim-beam-test-browser.png").write_bytes(base64.b64decode(screenshot["data"]))
     assert not errors, errors
     ws.close()
     print("Movie browser PASS: requested recording, auto pause, intensity/phase/both controls, phase fade/persistence, synchronized phase and intensity, peak agreement, single-step slider, playback, moment selection, responsive/large text, restore snapshots, continuation; no JS exceptions")

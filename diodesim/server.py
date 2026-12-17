@@ -15,6 +15,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 from .config import Configuration
 from .worker import WorkerSession, run_worker, sweep_worker
+from .beam_test import run_test_worker
 
 WEB = Path(__file__).parent / "web"
 SWEEP_PARAMETERS = {"collision_mm", "absorber_bias_v", "gain_current_a", "grating_gdd_ps2", "output_fraction"}
@@ -61,9 +62,18 @@ class Application:
         self.directory.mkdir(parents=True, exist_ok=True)
         self.recording_directory = tempfile.TemporaryDirectory(prefix="diodesim-recordings-")
         self.run = WorkerSession(run_worker, (Configuration().to_dict()), str(self.directory), self.recording_directory.name)
+        self.test = None
+        self.test_lock = threading.Lock()
         self.study = None
         self.study_lock = threading.Lock()
         self.run.send("inspect")
+
+    def beam_test(self):
+        with self.test_lock:
+            if self.test is None:
+                self.test = WorkerSession(run_test_worker,self.recording_directory.name)
+                self.test.send("inspect")
+            return self.test
 
     def saved_path(self, ident, suffix):
         if not isinstance(ident, str) or not re.fullmatch(r"[a-f0-9]{32}", ident):
@@ -86,6 +96,8 @@ class Application:
 
     def close(self):
         self.run.close()
+        if self.test:
+            self.test.close()
         self.recording_directory.cleanup()
         if self.study:
             self.study.close()
@@ -138,6 +150,9 @@ class Handler(BaseHTTPRequestHandler):
                 if since is not None and len(since) > 100:
                     raise ValueError("Invalid snapshot revision")
                 return self.json(self.app.run.state(since_snapshot=since))
+            if path == "/api/test/state":
+                since = parse_qs(urlsplit(self.path).query).get("since_snapshot", [None])[0]
+                return self.json(self.app.beam_test().state(since_snapshot=since))
             if path == "/api/recording/frame":
                 query = parse_qs(urlsplit(self.path).query)
                 body = self.app.run.send("recording_frame", {"id":query.get("id", [None])[0],
@@ -185,6 +200,8 @@ class Handler(BaseHTTPRequestHandler):
             payload = json.loads(self.read_body() or b"{}")
             if not isinstance(payload, dict):
                 raise ValueError("Request must be a JSON object")
+            if path in ("/api/test/initialize","/api/test/advance","/api/test/lineout","/api/test/pause"):
+                return self.json(self.app.beam_test().send(path.rsplit("/",1)[-1],payload))
             if path == "/api/validate":
                 c = Configuration.from_dict(payload.get("config", {}))
                 return self.json({"config": c.to_dict(), "derived": c.derived()})

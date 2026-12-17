@@ -1,0 +1,82 @@
+"use strict";
+(function(){
+  let snapshot=null,status="paused",progress={},revision=null,busy=false,polling=false;
+  function shown(){return !$("beamtest").hidden;}
+  function controls(){
+    const running=status==="running";
+    for(const id of ["test-create","test-advance","test-round","test-lineout","test-align","test-shift-reset"])
+      $(id).disabled=busy||running||(id!=="test-create"&&!snapshot);
+    $("test-pause").disabled=busy||!running;
+    $("test-progress").textContent=snapshot
+      ? `${status} · step ${fmt(progress.step??snapshot.step,0)}${running?` / ${fmt(progress.target_step,0)}`:""} · Δt ${fmt(snapshot.dt_ps,5)} ps · ${fmt(snapshot.roundtrip_steps,0)} steps / RT · ${fmt((progress.step??snapshot.step)*snapshot.dt_ps,3)} ps elapsed`
+      : "Create an initial pulse first. Main simulation controls are separate.";
+  }
+  async function refresh(){
+    if(polling)return;
+    polling=true;
+    try{
+      const result=await api("/api/test/state"+(revision?"?since_snapshot="+encodeURIComponent(revision):""));
+      status=result.status;progress=result.progress||{};
+      if(Object.prototype.hasOwnProperty.call(result,"snapshot"))snapshot=result.snapshot;
+      if(result.snapshot_revision)revision=result.snapshot_revision;
+      if(result.error)message(result.error,true);
+      controls();if(shown())redraw();
+    }finally{polling=false;}
+  }
+  async function run(fn){
+    if(busy)return;
+    busy=true;controls();
+    try{await fn();await refresh();}catch(error){message(error.message,true);}
+    finally{busy=false;controls();}
+  }
+  function read(id){const input=$(id);if(!input.value.trim())throw Error("Fill all test parameters.");const n=Number(input.value);if(!Number.isFinite(n))throw Error("Use finite test parameters.");return n;}
+  async function lineout(){await api("/api/test/lineout",{x_um:read("test-x"),shift_ps:read("test-shift"),view_ps:read("test-view")});}
+  $("test-create").onclick=()=>run(async()=>{
+    if(!state?.snapshot)throw Error("Wait for the active cavity configuration.");
+    await api("/api/test/initialize",{config:state.snapshot.config,pulse:{
+      duration_ps:read("test-duration"),width_um:read("test-width"),energy_pj:read("test-energy"),
+      power_scale:read("test-scale"),position_mm:read("test-position"),order:read("test-order"),
+      direction:$("test-direction").value,gain_enabled:$("test-gain").checked,
+      absorber_enabled:$("test-absorber").checked,passive_losses_enabled:$("test-passive").checked}});
+    $("test-x").value="0";$("test-shift").value="0";
+  });
+  $("test-advance").onclick=()=>run(()=>api("/api/test/advance",{steps:read("test-steps")}));
+  $("test-round").onclick=()=>run(()=>api("/api/test/advance",{steps:snapshot.roundtrip_steps}));
+  $("test-pause").onclick=()=>run(()=>api("/api/test/pause",{}));
+  $("test-lineout").onclick=()=>run(lineout);
+  $("test-view").onchange=()=>{if(snapshot&&status!=="running")run(lineout);};
+  $("test-x").onchange=()=>{if(snapshot&&status!=="running")run(lineout);};
+  $("test-shift").onchange=()=>{if(snapshot&&status!=="running")run(lineout);};
+  $("test-align").onclick=()=>run(async()=>{$("test-shift").value=snapshot.peak_shift_ps;await lineout();});
+  $("test-shift-reset").onclick=()=>run(async()=>{$("test-shift").value=0;await lineout();});
+  function redraw(){
+    controls();if(!snapshot||!shown())return;
+    const s=snapshot;
+    chart("test-chart",[s.initial,{...s.current,color:colors[1],dashed:true}],
+      "Unfolded cavity travel time from left facet, heading right (ps)","Power density (W/μm)");
+    $("test-initial-energy").textContent=fmt(s.initial_energy_pj,6)+" pJ";
+    $("test-current-energy").textContent=fmt(s.energy_pj,6)+" pJ";
+    $("test-energy-ratio").textContent=fmt(s.energy_ratio,6);
+    $("test-carrier-means").textContent=`${fmt(s.carriers.gain_mean,5)} / ${fmt(s.carriers.absorber_mean,5)}`;
+    $("test-warning").textContent=s.warnings.join(" ");
+    $("test-lineout-caption").textContent=`Original: solid teal; current: dashed orange. x=${fmt(s.requested_x_um,3)} μm, sampled x=${fmt(s.actual_x_um,3)} μm. Shared scale; no independent normalization. Position limits ${fmt(s.position_limits_mm[0],3)} to ${fmt(s.position_limits_mm[1],3)} mm. First segment: +z diode, then right arm, −z diode, left arm. Arm x is a facet reference.`;
+    const p=canvasContext($("test-carriers"));if(!p)return;
+    const {ctx,w,h}=p,l=55*textScale,r=22*textScale,t=28*textScale,b=42*textScale;
+    const length=s.config.gain_length_mm+s.config.absorber_length_mm;
+    ctx.clearRect(0,0,w,h);ctx.imageSmoothingEnabled=false;
+    paintMapBand(ctx,s.carriers.values,s.carriers.x_um.length,1,l,t,w-l-r,h-t-b);
+    ctx.font=`${10*textScale}px system-ui`;ctx.fillStyle="#617c89";ctx.textAlign="center";
+    for(let i=0;i<5;i++)ctx.fillText(fmt(i*length/4,2),l+(w-l-r)*i/4,h-23*textScale);
+    ctx.fillText("z from left facet (mm)",(w+l-r)/2,h-6*textScale);
+    ctx.textAlign="right";ctx.fillText(fmt(s.config.window_width_um/2,0),l-5,t+4);ctx.fillText("0",l-5,(h+t-b)/2);ctx.fillText(fmt(-s.config.window_width_um/2,0),l-5,h-b);
+    ctx.fillText("N · fixed scale0–1",w-r,14*textScale);ctx.textAlign="left";ctx.fillText("x (μm)",5,13*textScale);
+    const boundary=s.config.orientation==="absorber_right"?s.config.gain_length_mm:s.config.absorber_length_mm;
+    ctx.strokeStyle=colors[1];ctx.setLineDash([4,4]);ctx.beginPath();ctx.moveTo(l+(w-l-r)*boundary/length,t);ctx.lineTo(l+(w-l-r)*boundary/length,h-b);ctx.stroke();ctx.setLineDash([]);
+    $("test-carrier-caption").textContent=`Shared instantaneous N at step ${s.step}. Dashed boundary separates gain and absorber. Scale0–1. Carriers start at the biased no-light steady state.`;
+  }
+  globalThis.DiodeBeamTest={redraw,refresh,getState:()=>snapshot};
+  window.addEventListener("hashchange",()=>{if(shown())refresh().catch(e=>message(e.message,true));});
+  setInterval(()=>{if(shown()||status==="running")refresh().catch(e=>message(e.message,true));},1000);
+  if(shown())refresh().catch(e=>message(e.message,true));
+  controls();
+})();

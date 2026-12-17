@@ -62,7 +62,7 @@ def main():
     wait('typeof DiodeOpticsUI!=="undefined" && !!DiodeOpticsUI.getResult() && typeof state!=="undefined" && !!state?.snapshot && !document.getElementById("optics").hidden')
     evaluate('document.getElementById("optics-reset").click()')
     initial = evaluate('JSON.stringify({step:state.snapshot.step,config:state.snapshot.config})')
-    assert evaluate('getComputedStyle(document.getElementById("simulation-actions")).display') == "none"
+    assert evaluate('getComputedStyle(document.getElementById("simulation-actions")).display') == "grid"
     assert evaluate('document.querySelectorAll("#optics-slow-drawing path").length') >= 4
     assert not evaluate('document.getElementById("optics-fast-drawing").innerHTML.includes("NaN")')
     assert evaluate('document.querySelectorAll("#optics-timing-readings tr").length') == 2

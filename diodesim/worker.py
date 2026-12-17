@@ -118,6 +118,8 @@ def run_worker(commands, events, config, directory, recording_directory=None):
                 amount = payload["roundtrips"]
                 if isinstance(amount, bool) or not isinstance(amount, int) or not 1 <= amount <= 10000:
                     raise ValueError("Round-trip increment must be an integer from 1 to 10,000")
+                if "updates" in payload:
+                    result = solver.update_parameters(payload["updates"])
                 target = solver.step_number + amount*solver.config.roundtrip_steps
                 status = "running"
             elif action == "pause":

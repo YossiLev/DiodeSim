@@ -9,7 +9,7 @@
   - pulse length
   - pulse shape (compare images)
 v display diode depletion (N) on 2d diode plain (also during animation)
-v display of beam in the cavity at 3 different x locations, also for diode depletion at 3 x locations times 2 z locations (center of gain and center of absorber). 
+v display the beam and the depletion in the cavity at 3 different x locations,. 
 
 ## Usability
 v count clock time passage from last continue
