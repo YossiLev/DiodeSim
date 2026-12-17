@@ -594,9 +594,11 @@ to hide such changes. Use grid/window convergence and zero-GDD identity-arm test
 as references before interpreting a fully dispersive cavity.
 
 In material, initial HG fields are freely diffracted from the relevant entry
-facet. In arms, the initial raw fields are fitted through the configured spatial
-map to the requested HG mode at the next facet; finite-window fit errors are
-reported. Arm lineouts use facet-referred coordinates, not the beam between
+facet. In arms, the requested HG entrance mode is propagated backward with the
+adjoint of the sampled spatial map. This avoids amplifying poorly represented
+components by inverting finite-window or sampling losses. The forward entrance
+profile may differ from the request; relative errors above 1% are reported.
+Arm lineouts use facet-referred coordinates, not the beam between
 individual laboratory lenses. Initial z placement is approximate at material
 section/substep resolution. TEM labels describe the injected horizontal order,
 not enforced cavity eigenmodes. Multiple-pulse initialization is later scope.

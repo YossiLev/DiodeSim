@@ -125,8 +125,11 @@ class BeamTest:
             return np.exp(-2*math.log(2)*(delta/self.fwhm)**2)
         def free_mode(z):
             return np.fft.ifft(np.fft.fft(mode)*np.exp(-1j*s.kx**2*z*1e-3/(2*s.kvac*c.effective_index)))
-        # Recover raw arm samples whose configured spatial map reaches the desired
-        # HG mode at the next diode entrance. Finite-window failure is explicit.
+        # Back-propagate the desired entrance mode. These maps include finite
+        # windows and numerical band limits: inverting their small singular values
+        # manufactures large fields that are discarded on the first arm passage.
+        # On equal-pitch facet grids the adjoint is backward propagation, and
+        # equals the inverse for a lossless, fully represented unitary map.
         def arm_mode(side):
             arm = getattr(s,side)
             if arm.delay_only:
@@ -136,10 +139,10 @@ class BeamTest:
             else:
                 phase = np.exp(.5j*s.kvac*getattr(c,side+'_c_inv_m')*(s.x_um*1e-6)**2)
                 matrix = np.fft.ifft(np.fft.fft(np.eye(c.nx),axis=0)*arm.transfer[:,None],axis=0)*phase[:,None]
-            value = np.linalg.lstsq(matrix,mode,rcond=1e-10)[0]
+            value = matrix.conj().T @ mode
             residual = np.linalg.norm(matrix@value-mode)/np.linalg.norm(mode)
             if residual > .01:
-                self.warnings.append(f'{side} arm cannot exactly represent requested input mode in its finite window (relative fit error {residual:.3g}).')
+                self.warnings.append(f'{side} arm back-propagated input mode differs at the diode entrance because of finite-window/sampling limits (relative error {residual:.3g}).')
             return value
         sizes = [len(material_rows(s,1)),len(s.right.buffer)+len(s.right.kernel)//2,
                  len(material_rows(s,-1)),len(s.left.buffer)+len(s.left.kernel)//2]

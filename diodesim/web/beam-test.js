@@ -7,6 +7,15 @@
     for(const id of ["test-create","test-advance","test-round","test-lineout","test-align","test-shift-reset"])
       $(id).disabled=busy||running||(id!=="test-create"&&!snapshot);
     $("test-pause").disabled=busy||!running;
+    const switches=[["test-gain","gain_enabled","Gain"],
+      ["test-absorber","absorber_enabled","Absorber"],
+      ["test-passive","passive_losses_enabled","Passive losses"]];
+    const active=snapshot?.test_options;
+    const pending=active&&switches.some(([id,key])=>$(id).checked!==active[key]);
+    $("test-active-interactions").textContent=active
+      ? `Active test: ${switches.map(([,key,label])=>`${label} ${active[key]?"ON":"OFF"}`).join(" · ")}.${pending?" Checkbox changes are pending: press Create / reset test pulse to apply them. Advancing keeps the active settings above.":""}`
+      : "Switches apply when you create the test pulse.";
+    $("test-active-interactions").classList.toggle("warning",!!pending);
     $("test-progress").textContent=snapshot
       ? `${status} · step ${fmt(progress.step??snapshot.step,0)}${running?` / ${fmt(progress.target_step,0)}`:""} · Δt ${fmt(snapshot.dt_ps,5)} ps · ${fmt(snapshot.roundtrip_steps,0)} steps / RT · ${fmt((progress.step??snapshot.step)*snapshot.dt_ps,3)} ps elapsed`
       : "Create an initial pulse first. Main simulation controls are separate.";
@@ -43,6 +52,7 @@
   $("test-advance").onclick=()=>run(()=>api("/api/test/advance",{steps:read("test-steps")}));
   $("test-round").onclick=()=>run(()=>api("/api/test/advance",{steps:snapshot.roundtrip_steps}));
   $("test-pause").onclick=()=>run(()=>api("/api/test/pause",{}));
+  for(const id of ["test-gain","test-absorber","test-passive"])$(id).onchange=controls;
   $("test-lineout").onclick=()=>run(lineout);
   $("test-view").onchange=()=>{if(snapshot&&status!=="running")run(lineout);};
   $("test-x").onchange=()=>{if(snapshot&&status!=="running")run(lineout);};

@@ -2075,3 +2075,108 @@ Outstanding / suggested next steps:
 - Multi-pulse/collision initialization and portable test-run save/resume UI remain
   future scope. Existing carrier conservation/calibration/coherent-grating work
   remains open.
+
+## Absorber bypass investigation and active-switch visibility — 2026-12-17
+
+User reports absorber appears active with its test-bench checkbox unchecked.
+Reviewed browser initialize payload, isolated worker, Python material update and
+native coefficient grids/C update. Both backends correctly disable stimulated
+carrier bleaching, absorption and associated phase when absorber_enabled=false.
+Reproduced with nz120, temporal_substeps5, 10ps pulse centered at z4.75mm,
+0.001pJ, other interactions off, 120 steps: disabled energy ratio1 to roundoff,
+absorber N exactly unchanged; enabled ratio0.77397596335 and positive bleaching.
+No numerical absorber bypass defect was found. Existing checkbox edits apply only
+on Create/reset; changing a checkbox after creation does not alter the active test.
+Asked user whether switch was unchecked before/after creation and which observable
+suggested absorption; answer still pending at time of implementation.
+
+Added a visible active-test interaction summary beside stepping controls, sourced
+from snapshot.test_options rather than checkbox drafts. Each switch reports ON/OFF.
+If checkboxes differ, a warning explicitly says Create/reset is required and that
+Advance retains active settings. Changes update the warning immediately. Kept
+existing initialization-only switch semantics and all main-run behavior unchanged.
+Client-only change; hard-refresh browser, no server restart/C rebuild required.
+
+Verification: test-bench numerical suite24 passed, including four new Python/C
+fine-grid absorber on/off regression cases. New Node control test checks that an
+unchecked draft does not falsely report an active absorber as disabled, warning
+clears on agreement, and display does not mutate solver options. JS syntax passes.
+No user server or runs touched.
+
+Outstanding: if user reproduces absorption after Create/reset with active summary
+showing Absorber OFF, investigate their configuration and whether passive losses,
+finite spatial projection, temporal filtering or lineout redistribution explain
+it. Carrier/calibration and dispersive stored-energy limitations remain unchanged.
+
+## Actual optics reproduced apparent absorber loss; arm seed fixed — 2026-12-17
+
+User confirmed apparent absorption even after unchecking and Create/reset.
+Read ONLY their live GET /api/test/state at localhost8765 (approved curl); did not
+reset, advance or restart their worker/server. First state had both interactions
+ON at step480. After user explicitly reset, state correctly had gain/absorber/
+passive all OFF at step0. Thus checkbox payload/worker options were correct.
+
+Reproduced independently using their actual config: absorber_left, nx64,nz120,
+K5, both350mm arms; spherical9mm at9.244mm and cylindrical75mm at93.25mm,
+full arm optics, temporal filtering/GDD2ps², pulse10ps/60µm/1pJ atz−5mm rightward.
+With all interactions off, old code left energy ratio0.0988687103 after480steps,
+while absorber N remained EXACTLY zero. Earlier delay-only tests missed this.
+With absorber/gain on ratio0.2174300242 matched the initial live result exactly.
+
+Root cause was test initialization's least-squares inverse of the finite sampled
+arm spatial operator. Near-identity optics still has near-null spatial edge modes:
+smallest singular value~2.6e−15. Inverting down to rcond1e−10 amplified input
+energy by10.1148 despite a tiny entrance fit residual. Initial energy normalized
+this nonphysical preimage; the map then discarded the extra components upon entry,
+creating a huge apparent absorption even with material and passive losses off.
+
+Fixed BeamTest.arm_mode: seed via spatial map ADJOINT (equal-pitch facet grids),
+physical backward propagation and inverse for a fully represented unitary map.
+Do not invert finite-window attenuation or amplify near-null components. Preserve
+one-time requested-energy normalization, exact evolving scale and ordinary solver
+physics. Existing entrance residual warning retained/rewritten for backward seed;
+finite-window entrance mismatch remains possible and is explicitly reported.
+README updated. This supersedes earlier statements describing arm least-squares
+preimages and the earlier conclusion that only stale checkbox state was implicated.
+
+With exact user config, new all-off energy ratio after480steps0.99999891247,
+absorber N0. No evolved renormalization. Tiny remaining error is finite optical/
+FIR numerics, not active absorber. User told diagnosis and numerical before/after.
+
+Verification:28 test-bench numerical cases pass, including four new actual-optics
+regressions (Python/C × temporal filter off/on), >99.9998% retention and unchanged
+absorber N. Existing enabled absorption, energy, HG, checkpoint and lossless tests
+pass. Node active-switch test and implementation whitespace checks pass.
+
+Requires server restart (worker imports Python initialization) and Create/reset
+of the test pulse. No C rebuild; existing test arrays cannot be corrected by
+Continue. User server/runs intentionally untouched. No automatic tests on live API.
+
+Next: user retry same all-off case, then absorber and gain separately. Prior
+physical calibration/carrier-photon conservation and finite window/FIR energy
+limitations remain. No changes to main simulation optics or material equations.
+
+## Center-intensity rise with interactions off explained — 2026-12-17
+
+User observes ~10% higher x0 pulse in all-off test. Read live state readonly:
+step250, all three switches false, 10ps/60µm/1pJ atz−5mm rightward, same lens
+geometry as preceding investigation. Nearest requested x0 is−3.515625µm (evenNx64).
+Displayed peak ratio1.131645796 and full stored-energy ratio0.9997804044.
+Independently reproduced exact values. This is transverse reshaping by the active
+arm map, not material gain: initial raw arm profile has second-moment-equivalent
+1/e² radius68.11934µm; peak after entry60.01021µm. Width decrease predicts center
+intensity increase. Transversely integrated temporal-peak ratio0.998466 (GDD active).
+With GDD0, center ratio1.1333843, integrated peak~1 and total energy~1 (1e−11).
+With arm_mode delay_only, center ratio0.9998322, integrated peak1, energy1.
+Thus spatial optics alone accounts for rise; GDD contributes small temporal change.
+
+No code/physics changes: all-off deliberately retains diffraction/ABCD/GDD.
+Bench arm rows are raw facet-referred pre-map fields, not locally reconstructed
+fields at physical z in the arm. The requested lateral width is at diode entry;
+initial pulse in arm can have different width. Display shift aligns only time,
+not optical reference plane/spatial width. Comparing x0 peaks across that map
+therefore does not imply amplification. Actual field amplitude is complex E;
+plotted quantity is intensity|E|² (13.16% I rise ~6.38% |E| rise).
+Next if requested: add cross-x integrated temporal power trace/reference-plane
+comparison to make this distinction visible. Current finite FIR energy diagnostic
+and calibration limitations remain. No live simulation mutated or restarted.

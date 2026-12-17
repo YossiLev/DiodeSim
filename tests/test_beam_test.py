@@ -67,6 +67,28 @@ def test_active_material_switches_and_reference_immutable(tmp_path,monkeypatch):
         finally:b.close()
 
 
+@pytest.mark.parametrize('backend',['python','c'])
+@pytest.mark.parametrize('enabled',[False,True])
+def test_absorber_bypass_on_fine_grid(tmp_path,monkeypatch,backend,enabled):
+    monkeypatch.setenv('DIODESIM_BACKEND',backend)
+    b=BeamTest(config(nz=120,temporal_substeps=5),{
+        'duration_ps':10,'position_mm':4.75,'energy_pj':.001,
+        'absorber_enabled':enabled},tmp_path)
+    try:
+        before=b.solver.carriers.copy()
+        b.solver.advance(120)
+        result=b.snapshot()
+        assert result['test_options']['absorber_enabled'] is enabled
+        absorber=b.solver.carriers[~b.solver.gain_mask]
+        if enabled:
+            assert result['energy_ratio']<.9
+            assert np.max(absorber)>0
+        else:
+            assert result['energy_ratio']==pytest.approx(1,abs=1e-12)
+            np.testing.assert_array_equal(absorber,before[~b.solver.gain_mask])
+    finally:b.close()
+
+
 def test_full_arm_zero_gdd_lossless_and_backends(tmp_path,monkeypatch):
     spec={'duration_ps':20,'position_mm':-30,'energy_pj':2}
     cfg=config(arm_mode='full',grating_gdd_ps2=0)
@@ -78,6 +100,26 @@ def test_full_arm_zero_gdd_lossless_and_backends(tmp_path,monkeypatch):
         assert a.snapshot()['energy_ratio']==pytest.approx(1,rel=3e-13)
         assert b.snapshot()['energy_ratio']==pytest.approx(1,rel=3e-13)
     finally:a.close();b.close()
+
+
+@pytest.mark.parametrize('backend',['python','c'])
+@pytest.mark.parametrize('temporal_filter',[False,True])
+def test_arm_seed_does_not_invert_discarded_spatial_components(tmp_path,monkeypatch,backend,temporal_filter):
+    # Reported apparatus: near-identity map with poorly conditioned edge modes.
+    # A pseudoinverse used to seed ~10x excess raw energy, lost on diode entry.
+    arm={'mirror_mm':350,'lenses':[
+        {'type':'spherical','axis':'slow','position_mm':9.244,'focal_mm':9},
+        {'type':'cylindrical','axis':'slow','position_mm':93.25,'focal_mm':75}]}
+    cfg=config(nx=64,nz=120,temporal_substeps=5,orientation='absorber_left',
+        arm_mode='full',temporal_filter_enabled=temporal_filter,
+        optics_geometry={'version':1,'left':arm,'right':arm})
+    monkeypatch.setenv('DIODESIM_BACKEND',backend)
+    b=BeamTest(cfg,{'duration_ps':10,'position_mm':-5,'energy_pj':1},tmp_path)
+    try:
+        b.solver.advance(480)
+        assert b.snapshot()['energy_ratio']==pytest.approx(1,abs=2e-6)
+        np.testing.assert_array_equal(b.solver.carriers[~b.solver.gain_mask],0)
+    finally:b.close()
 
 
 @pytest.mark.parametrize('spec',[{'energy_pj':-1},{'order':1.5},{'duration_ps':.0001},
