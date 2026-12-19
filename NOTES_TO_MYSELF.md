@@ -21,9 +21,10 @@ v display current counts on navigation pane
 
 linux
 
-cd /home/yossi/projects/DiodeSim
+.venv/bin/python -m diodesim.build_native
 DIODESIM_BACKEND=c DIODESIM_THREADS=10  systemd-inhibit --what=idle:sleep --why="DiodeSim running" .venv/bin/python -m diodesim
 
 
 macOS
+.venv/bin/python -m diodesim.build_native
 DIODESIM_BACKEND=c caffeinate -i .venv/bin/python -m diodesim
