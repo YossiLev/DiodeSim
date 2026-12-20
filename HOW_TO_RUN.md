@@ -256,7 +256,11 @@ Optics editors are captured at sweep start, then held fixed except for the swept
 parameter. Each point starts with a fresh pulse of the specified energy and fresh
 biased no-light carriers, with noise disabled. Points do not continue one another.
 
-Bias, gain current, GDD and output fraction are available. Nominal collision
+Initial pulse energy (pJ), bias, gain current, GDD and output fraction are available.
+For an initial-energy sweep, the range overrides the pulse energy field at each
+point; current and other configuration values stay fixed. Use the Energy / initial
+column for the energy gain factor E_out/E_in; enable gain interaction to study gain
+saturation versus input energy. The chart shows final energy versus initial energy. Nominal collision
 coordinate is derived from Optics geometry and cannot be swept as an independent
 number. Enable the relevant interaction switch; an inactive parameter can produce
 a flat curve. GDD requires full arms/temporal filtering, and output fraction needs
@@ -278,3 +282,18 @@ with the same calibration and finite-window/dispersion limitations as the bench.
 
 Restart the Python server and hard-refresh the browser for this feature. No C
 rebuild is needed.
+
+The sweep also shows **Final pulse shapes · all completed runs** below the energy
+chart. Each completed run has a different color and a legend entry with its swept
+parameter value. Peaks are aligned at0ps; curves share the same W/µm intensity
+scale and are not individually normalized. For input-energy scans, amplitude
+changes therefore remain visible.
+
+Set **Pulse overlay x (µm)** and **Pulse overlay time window (ps)** before starting
+the sweep (defaults0µm and100ps). The closest represented x is reported. These
+settings are captured at sweep start; changing them later does not resample past
+runs. The selected window follows the strongest final pulse even across the cavity
+ring boundary. Compact final lineouts, their absolute peak travel-time coordinates
+and actual sampled x are included in the JSON export. Long windows use an extrema-
+preserving display reduction; pulse evolution and energy calculations are unchanged.
+Existing completed sweeps need rerunning to collect profiles after this update.

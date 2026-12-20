@@ -10,6 +10,36 @@ from .beam_test import BeamTest, blocks
 from .config import Configuration
 
 
+def final_observation(solver, scale, x_um, window_ps):
+    """Energy plus a bounded, peak-centered final lineout on an unchanged scale."""
+    c = solver.config
+    ix = int(np.argmin(abs(solver.x_um-x_um)))
+    lines, norm = [], 0.0
+    for a in blocks(solver):
+        intensity = abs(a)**2
+        norm += float(np.sum(intensity))
+        lines.append(intensity[:,ix]*scale)
+    line = np.concatenate(lines)
+    peak = int(np.argmax(line))
+    n, dt = len(line), c.dt_ps
+    # Circular travel-time coordinates keep a pulse continuous at the ring seam.
+    offsets = (np.arange(n)-peak+n//2) % n-n//2
+    selected = np.flatnonzero(abs(offsets)*dt <= min(window_ps,n*dt)/2)
+    selected = selected[np.argsort(offsets[selected])]
+    count = len(selected)
+    if count > 2000:
+        keep = {int(selected[0]),int(selected[-1]),peak}
+        for group in np.array_split(selected,500):
+            keep.add(int(group[np.argmax(line[group])]))
+            keep.add(int(group[np.argmin(line[group])]))
+        selected = np.array(sorted(keep,key=lambda i:offsets[i]))
+    energy = norm*c.window_width_um/c.nx*dt*scale
+    return energy, {'x':(offsets[selected]*dt).tolist(),'y':line[selected].tolist(),
+        'actual_x_um':float(solver.x_um[ix]),'requested_x_um':x_um,
+        'peak_time_ps':(peak+.5)*dt,'window_ps':min(window_ps,n*dt),
+        'samples_in_window':count}
+
+
 class PulseSweep:
     def __init__(self, plan, directory):
         self.plan = copy.deepcopy(plan)
@@ -20,9 +50,14 @@ class PulseSweep:
         self.started = time.monotonic()
 
     def _create(self, index):
-        config = Configuration.from_dict(self.plan['config']).changed(
-            **{self.plan['parameter']: self.plan['values'][index]})
-        return BeamTest(config, self.plan['pulse'], self.directory)
+        config = Configuration.from_dict(self.plan['config'])
+        pulse = dict(self.plan['pulse'])
+        parameter, value = self.plan['parameter'], self.plan['values'][index]
+        if parameter == 'initial_energy_pj':
+            pulse['energy_pj'] = value
+        else:
+            config = config.changed(**{parameter:value})
+        return BeamTest(config, pulse, self.directory)
 
     def state(self):
         index = len(self.completed)
@@ -46,12 +81,13 @@ class PulseSweep:
             s.advance(min(batch, self.plan['steps'] - s.step_number))
             if s.step_number < self.plan['steps']:
                 return
-            energy = sum(float(np.sum(abs(a)**2)) for a in blocks(s)) * c.window_width_um/c.nx*c.dt_ps*b.scale
+            energy, profile = final_observation(s,b.scale,self.plan.get('profile_x_um',0),
+                                                 self.plan.get('profile_window_ps',100))
             self.completed.append({'value': value, 'status': 'complete', 'steps': s.step_number,
                 'dt_ps': c.dt_ps, 'elapsed_ps': s.step_number*c.dt_ps,
                 'initial_energy_pj': b.energy, 'energy_pj': energy,
                 'energy_ratio': energy/b.energy, 'seconds': time.monotonic()-self.started,
-                'warnings': list(b.warnings)})
+                'warnings': list(b.warnings),'profile':profile})
         except Exception as exc:
             self.completed.append({'value': value, 'status': 'failed', 'error': str(exc)})
         if len(self.completed) > index:

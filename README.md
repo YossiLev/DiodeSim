@@ -618,8 +618,10 @@ The test bench includes a separate **Start sweep** section: current pulse defini
 and Setup/Optics, parameter start/end/positive step, and exact time steps per point.
 A fresh noise-free pulse and biased carrier equilibrium are created for every
 value. Final stored-field energy (pJ) is plotted against the parameter as points
-finish; the table also records energy ratio and elapsed ps. Gain current, absorber
-bias, GDD and output fraction use the same parameter laws as the ordinary bench.
+finish; the table also records energy ratio and elapsed ps. Initial pulse energy (pJ) is also sweepable: each point overrides the pulse energy
+while current and other settings stay fixed. Energy ratio reports E_out/E_in for
+gain/saturation comparisons. Gain current, absorber bias, GDD and output fraction
+use the same parameter laws as the ordinary bench.
 The relevant interaction/filter must be enabled, and the pulse must reach it.
 Nominal collision position is unavailable with mirror-derived geometry.
 
@@ -629,3 +631,11 @@ Stop keeps finished points, discards the unfinished point. Temporary results can
 be exported as JSON, including captured configuration/pulse, dt, warnings and
 per-point energy. No full fields/checkpoints are retained per point. Later metrics
 can be added to the same per-point result records. See HOW_TO_RUN.md for workflow.
+
+Completed pulse sweeps additionally retain a bounded final temporal lineout per
+point and overlay all final profiles in distinct colors, with parameter-value
+legend. Choose capture x and time window before Start sweep. Profiles are centered
+on their own final peak with a common unnormalized intensity scale (W/µm); they are
+included in sweep JSON. No full per-point field state is retained, so past runs
+cannot be resampled at a different x. Energy diagnostics still integrate the full
+numerical state independently of the profile display window/reduction.

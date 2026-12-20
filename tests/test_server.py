@@ -302,3 +302,13 @@ def test_single_pulse_sweep_isolated_results_stop_and_validation(service):
     assert len(stopped['completed'])<3
     assert service('/api/test/state')['snapshot']==single
     assert service('/api/state')['snapshot']==before
+    service('/api/test/sweep',{**payload,'parameter':'initial_energy_pj','start':1,'stop':3,
+        'step':1,'pulse':{'duration_ps':20,'energy_pj':99}})
+    energies=wait_for(service,'/api/test/sweep',lambda s:s['status']=='complete')
+    assert [r['initial_energy_pj'] for r in energies['completed']]==[1,2,3]
+    assert all(r['energy_ratio']==pytest.approx(1) for r in energies['completed'])
+    profiles=[r['profile'] for r in energies['completed']]
+    assert all(len(p['x'])==len(p['y']) and 0 in p['x'] for p in profiles)
+    assert max(profiles[2]['y'])/max(profiles[0]['y'])==pytest.approx(3)
+    assert service('/api/test/state')['snapshot']==single
+    assert service('/api/state')['snapshot']==before

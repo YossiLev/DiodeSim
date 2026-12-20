@@ -78,3 +78,5 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{ou
 .sidebar #simulation-actions{display:grid;gap:8px;margin:0}
 .sidebar #simulation-actions button{width:100%;white-space:normal}
 @media(max-width:760px){.sidebar #simulation-actions{grid-template-columns:repeat(auto-fit,minmax(130px,1fr))}}
+
+.pulse-sweep-legend{display:flex;flex-wrap:wrap;gap:8px 16px;margin:8px 0 16px;font-size:calc(12px * var(--text-scale))}.pulse-sweep-legend span{padding-left:7px;overflow-wrap:anywhere;max-width:100%}

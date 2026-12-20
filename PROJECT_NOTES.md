@@ -2291,3 +2291,80 @@ carrier-photon conservation, finite spatial/FIR energy caveats remain.
 Full regression result: **185 passed in65.89s**, DIODESIM_THREADS=2, isolated local
 socket permission. The final added point-failure continuation case was also
 included in the subsequent14-case sweep-only pass. No unresolved test failures.
+
+## Initial pulse energy as single-pulse sweep parameter — 2026-12-20
+
+User requested an input-energy scan at constant gain current. Added
+“Initial pulse energy (pJ)” to the single-pulse sweep selector and plot-axis labels.
+API/plan key initial_energy_pj is distinct from Configuration fields; PulseSweep
+copies the pulse specification and overrides its energy_pj per point. Config,
+current, spatial/temporal pulse shape and all switches stay fixed. Existing range
+rules (positive step,<=50values) apply; each value validated against BeamTest energy
+bounds1e−15..1e12pJ before starting. This parameter is allowed only by
+pulse_sweep_plan; main noise-startup sweep whitelist remains unchanged.
+
+Chart remains final energy versus swept value; for this parameter x is initial
+energy pJ. Existing table/export initial_energy_pj and energy_ratio now use each
+point's actual requested energy; ratio is E_out/E_in for gain comparisons. UI hint,
+README and HOW_TO_RUN explain range overrides pulse energy field and current stays
+fixed. Fresh pulse and carrier initialization at each value remains unchanged.
+
+Verification:50 targeted numerical/validation tests passed (individual pulse and
+sweep suites), including Python/C × gain on/off initial-energy scans matching
+individual tests, fixed4A current, correct per-point initial energy/ratio, immutable
+base pulse, invalid energy ranges and rejection in main sweep. Two API/validation
+checks passed on isolated sockets; API verifies1/2/3pJ scan overrides99pJ base,
+unit gain lossless and unchanged single test/main snapshots. Node controls test
+checks new parameter submitted with current editor config. JS syntax/diff checks
+pass. No changes to numerical equations/native code; no live server/run mutated.
+
+Activation: restart Python server and hard-refresh browser; no C rebuild.
+Next: user run initial-energy scan with gain enabled and enough time steps to
+traverse desired gain length. Physical pJ calibration and carrier–photon energy
+conservation limitations still apply; no calibration claim added.
+
+## Overlay final pulse shapes for single-pulse sweeps — 2026-12-20
+
+User requested another sweep chart showing pulse shapes from all runs together,
+with distinct colors. Added “Final pulse shapes · all completed runs” below the
+energy chart. Each successful point contributes its FINAL temporal intensity
+lineout; deterministic distinct HSL colors match a wrapping legend labeled with
+parameter/value. Peak-centered time coordinates align each final maximum at0ps.
+Common W/µm intensity scale; no per-run normalization, so input-energy and gain
+amplitude differences remain visible. Failed/unfinished points have no curve.
+
+- New controls Pulse overlay x (default0µm) and time window(default100ps), captured
+  at Start sweep. Server validates finite x within configured lateral window and
+  strictly positive finite time window; actual nearest represented x is reported.
+  These independent capture controls work without creating an individual test.
+- beam_sweep.final_observation computes total energy from ALL residence cells and
+  final lineout together in one read-only pass. Window follows strongest final
+  pulse and wraps the cavity seam. Long windows preserve extrema, endpoints and
+  exact peak, bounded by2000samples; fine samples are retained for shorter windows.
+  Display reduction/window does not change simulation or total energy.
+- Per-point profile stores x/y, requested/actual x, absolute unfolded peak time,
+  actual window and original window sample count. Captured x/window live in plan.
+  Profiles are retained after solver cleanup/Stop and included in existing JSON
+  export. No full per-point fields retained; changing x/window after sweep cannot
+  reconstruct old runs. Existing sweeps need rerunning to acquire profiles.
+- Client plots completed profiles as they arrive, including sweep without an
+  individual snapshot; responsive wrapping color legend and shared chart axes.
+  README/HOW_TO_RUN updated. Numerical equations/native code unchanged.
+
+Verification:57 numerical/validation cases pass (single pulse+sweep), including
+new profile/full-field agreement, exact peak and amplitude, seam-centered sorted
+axis, bounded extrema-preserving reduction, read-only extraction, invalid capture
+controls and1:2:3 amplitude scaling for energy scans. Isolated HTTP sweep case
+passes with exported profile structure and scaling. Node controls verifies capture
+x/window posted; changed JS syntax and whitespace checks pass.
+
+Isolated browser main/optics/movie/new sweep workflows pass with no JS errors;
+3 actual curves/profiles and3distinct legend colors, unchanged individual/main
+steps, mobile/+30% layout. Inspected /tmp/diodesim-sweep-profiles-browser.png:
+3/4.5/6pJ curves are correctly aligned and scaled red/green/purple, legend and
+energy table visible. Logs /tmp/diodesim-movie-20261210-xpnj4n52.
+
+Activation: restart server and hard-refresh; no C rebuild. User server/runs were
+not restarted or mutated. Next: user inspect gain-saturation sweep. Width/chirp
+metrics and arbitrary post-run x resampling remain future scope; calibration and
+finite spatial/FIR energy limitations remain unchanged.

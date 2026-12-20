@@ -15,21 +15,22 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 from .config import Configuration
 from .worker import WorkerSession, run_worker, sweep_worker
-from .beam_test import run_test_worker
+from .beam_test import run_test_worker, number
 from .beam_sweep import run_pulse_sweep_worker
 
 WEB = Path(__file__).parent / "web"
 SWEEP_PARAMETERS = {"collision_mm", "absorber_bias_v", "gain_current_a", "grating_gdd_ps2", "output_fraction"}
 
 
-def sweep_plan(payload):
+def sweep_plan(payload, *, allow_pulse_energy=False):
     if not isinstance(payload, dict):
         raise ValueError("Sweep must be an object")
     config = Configuration.from_dict(payload.get("config", {}))
     name = payload.get("parameter")
     if config.optics_geometry is not None and name == "collision_mm":
         raise ValueError("Collision position is derived from mirror geometry; edit mirror distances instead of sweeping collision_mm")
-    if name not in SWEEP_PARAMETERS:
+    pulse_energy = allow_pulse_energy and name == 'initial_energy_pj'
+    if name not in SWEEP_PARAMETERS and not pulse_energy:
         raise ValueError("Unsupported sweep parameter")
     start, stop, step = (payload.get(k) for k in ("start", "stop", "step"))
     for v in [start, stop, step]:
@@ -48,7 +49,10 @@ def sweep_plan(payload):
         raise ValueError("At most 100 jobs in one sweep")
     values = [float(f"{start+i*step:.12g}") for i in range(count)]
     for v in values:
-        config.changed(**{name: v})
+        if pulse_energy:
+            number({'energy_pj':v},'energy_pj',1,1e-15,1e12)
+        else:
+            config.changed(**{name: v})
     independent = payload.get("independent_seeds", False)
     if not isinstance(independent, bool):
         raise ValueError("independent_seeds must be boolean")
@@ -60,14 +64,18 @@ def sweep_plan(payload):
 def pulse_sweep_plan(payload):
     # Share parameter/range/config validation with the main sweep, but evolve
     # exact fine time steps rather than round trips and disable spontaneous noise.
-    plan = sweep_plan({**payload, 'replicates':1, 'roundtrips':1})
+    plan = sweep_plan({**payload, 'replicates':1, 'roundtrips':1}, allow_pulse_energy=True)
     steps = payload.get('steps')
     if type(steps) is not int or not 1 <= steps <= 20_000_000:
         raise ValueError('Steps per pulse must be an integer from 1 to 20,000,000')
     pulse = payload.get('pulse', {})
     if not isinstance(pulse, dict):
         raise ValueError('Pulse definition must be an object')
-    return {k: plan[k] for k in ('config','parameter','values')} | {'steps':steps,'pulse':pulse}
+    half_width = plan['config']['window_width_um']/2
+    profile_x = number(payload,'profile_x_um',0,-half_width,half_width)
+    profile_window = number(payload,'profile_window_ps',100,1e-12,1e9)
+    return {k: plan[k] for k in ('config','parameter','values')} | {
+        'steps':steps,'pulse':pulse,'profile_x_um':profile_x,'profile_window_ps':profile_window}
 
 
 class Application:

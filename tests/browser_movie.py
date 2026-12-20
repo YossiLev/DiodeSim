@@ -198,6 +198,9 @@ def main():
     wait('DiodeBeamTest.getSweep().status==="complete" && DiodeBeamTest.getSweep().completed.length===3')
     assert evaluate('DiodeBeamTest.getSweep().completed.every(p=>p.steps===17 && p.status==="complete")')
     assert evaluate('document.getElementById("test-sweep-results").children.length')==3
+    assert evaluate('document.getElementById("test-sweep-profile-legend").children.length')==3
+    assert evaluate('DiodeBeamTest.getSweep().completed.every(p=>p.profile && p.profile.x.length===p.profile.y.length && p.profile.x.includes(0))')
+    assert evaluate('new Set([...document.getElementById("test-sweep-profile-legend").children].map(e=>e.style.borderLeftColor)).size')==3
     assert not evaluate('document.getElementById("test-sweep-export").disabled')
     assert evaluate('DiodeBeamTest.getState().step')==34
     assert evaluate('state.snapshot.step')==main_step
@@ -210,6 +213,9 @@ def main():
     assert len(set(labels))>=4, labels
     screenshot=call("Page.captureScreenshot", {"format":"png"})
     Path("/tmp/diodesim-beam-test-browser.png").write_bytes(base64.b64decode(screenshot["data"]))
+    evaluate('document.getElementById("test-sweep-profiles").scrollIntoView({block:"center"})')
+    screenshot=call("Page.captureScreenshot", {"format":"png"})
+    Path("/tmp/diodesim-sweep-profiles-browser.png").write_bytes(base64.b64decode(screenshot["data"]))
     assert not errors, errors
     ws.close()
     print("Movie browser PASS: requested recording, auto pause, intensity/phase/both controls, phase fade/persistence, synchronized phase and intensity, peak agreement, single-step slider, playback, moment selection, responsive/large text, restore snapshots, continuation; no JS exceptions")
