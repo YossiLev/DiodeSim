@@ -2180,3 +2180,114 @@ plotted quantity is intensity|E|² (13.16% I rise ~6.38% |E| rise).
 Next if requested: add cross-x integrated temporal power trace/reference-plane
 comparison to make this distinction visible. Current finite FIR energy diagnostic
 and calibration limitations remain. No live simulation mutated or restarted.
+
+## Test Create/reset reads current Setup and Optics — 2026-12-20
+
+User requested no Start new run prerequisite for configuring a test pulse.
+Implemented browser Create/reset configuration construction from CURRENT editors,
+replacing the old state.snapshot.config source. Neither Start new run nor Stage
+geometry is needed, including when lens/mirror edits have not been staged.
+
+- Shared configurationWithOptics helper also backs existing explicit staging,
+  keeping its behavior intact. For tests, current Setup numerical fields supply
+  grid, material parameters, section length ratio and other non-optical values.
+  Current Optics supplies mirror/lens geometry, wavelength, group index, chip total
+  length (Setup gain/absorber ratio preserved), stripe width and keep-temporal
+  checkbox; lateral window grows if required as with staging. Setup arm_mode
+  is preserved so explicit delay-only comparisons remain possible.
+- Optics model validates current editor contents; server already validates the
+  combined Configuration and atomically replaces only a valid test. Invalid editor
+  settings leave the previous test intact. Each creation resets its fields/carriers
+  and initial reference using the new configuration. Subsequent Advance keeps
+  that test's configuration until next creation.
+- Main numerical state/configuration/progress are not reset or advanced: only the
+  independent test configuration is rebuilt. No new main-run allocations/actions.
+- Removed active-cavity requirement from Create handler; a main snapshot is not
+  required. Updated button, nearby explanation, README and HOW_TO_RUN with editor
+  precedence and workflow. This supersedes prior active-configuration copy rules.
+
+Verification: Node test_configuration_editors checks current Setup nz/K, fresh
+unstaged mirror edits across creations, optical length/section ratio, preserved
+arm bypass, temporal checkbox, invalid geometry rejection and no draft mutation.
+Extended beam_test_controls executes actual Create handler without any main state,
+checks editor config and absorber flag sent and no main reset/advance API calls.
+Both pass; optics model and main progress regression checks pass. Changed JS syntax
+and implementation whitespace checks pass. No numerical equations or backend
+changes; existing server's initialization validation/atomicity is reused.
+
+Activation: hard-refresh browser (Ctrl+Shift+R); no server restart/C rebuild.
+No user server/runs touched. Suggested next: user change nz/K and a lens/mirror,
+then Create/reset directly and inspect resulting dt/steps per RT. Existing
+calibration, energy accounting, finite-window and physical-model limits remain.
+
+## Single-pulse test-bench parameter sweeps — 2026-12-20
+
+User requested sweeps in the single-pulse page: same pulse definition, parameter
+start/end/step, fixed advancement per value, final pulse energy versus parameter.
+Implemented exact time-step targets for the first version. Distance input deferred:
+physical path length and vacuum-equivalent distance differ because diode/air have
+different group velocities. No new clarification needed for the requested step mode.
+
+Completed:
+
+- New section4 in07 Single-pulse test bench: parameter selector, start/end/positive
+  increment, exact finest time steps per pulse, Start/Stop, live completed-point
+  energy chart with markers (including one-point scans), result table and JSON
+  export. Current pulse definition/switches and current Setup+Optics are captured
+  once on Start sweep; no individual Create/reset or main Start new run needed.
+- Parameters reuse the main sweep whitelist/range validation: gain current,
+  absorber bias, GDD, output fraction; nominal collision coordinate is rejected
+  for Optics-linked configurations and shown disabled in this geometry-based UI.
+  Same limits: up to50 values, end included only when reached by positive step.
+  1–20million exact fine steps per point. No replicates or random startup; each
+  value begins with a fresh defined pulse, requested energy, dark biased carriers,
+  and noise off. Values never continue one another. Switches/filter must enable
+  the swept effect, and steps must reach it; UI explains possible flat scans.
+- New beam_sweep.py PulseSweep + lazy separate worker. Keeps one sweep pulse at a
+  time, releases temporary original-map/solver state between points, processes256
+  fine-step batches and checks commands between batches. Ordinary individual test
+  and main run are untouched. Existing Sweep & comparison worker is unchanged.
+- Per-point results retain value, status, final numerical stored-field energy pJ,
+  initial energy, ratio, exact steps, dt, elapsed ps, runtime and initialization
+  warnings. Captured config/pulse/values live in the sweep plan. Failed points
+  retain an error and later points continue. Final widths/chirp can later extend
+  records without changing the sweep execution. No per-point fields/checkpoints.
+- Progress publishes small result/status payloads at completed points or once/sec;
+  no graphs/snapshots are calculated per fine step. UI polls sweep alongside test
+  state. Stop retains completed results and discards current unfinished point.
+  Results are temporary until export/replacement/server shutdown.
+- GET/POST /api/test/sweep, POST /api/test/sweep/stop. Validation reuses main
+  sweep_plan and validates steps/pulse object; first pulse constructed before
+  replacing old sweep. Invalid starts preserve old results. Shutdown closes the
+  sweep worker before removing its parent temporary directory.
+- Existing main chart helper accepts optional point markers used by new sweep;
+  normal charts unchanged. HOW_TO_RUN and README updated with controls, limits,
+  independent initialization, relevant switches and numerical energy caveats.
+
+Verification so far:
+
+-14 new numerical/validation cases pass: Python/C per-point agreement with
+  individual tests, exact non-batch-multiple steps, fresh energy/carriers, bias
+  dependence, flat disabled-absorber curve, Stop/cleanup and failure continuation.
+- Combined pulse suite before final failure-continuation case:41 passed (28
+  individual test cases +13 sweep cases). Two isolated HTTP cases passed, including
+  prior bench workflow and new sweep: results/steps, invalid-start preservation,
+  Stop, main snapshot and individual test snapshot exactly unchanged.
+- Isolated headless browser passed existing main/optics/movie workflows plus new
+  sweep Start→3 finished points, exact17steps, result rows/export and unchanged
+  single-test/main steps; mobile/+30% checks pass; no JS exceptions. Logs
+  /tmp/diodesim-movie-20261210-don2f3yr.
+- Node client control test verifies current editor config, pulse switches and step
+  target sent for sweeps without main reset; editor configuration and main progress
+  tests pass. Changed JS syntax and implementation whitespace checks pass.
+
+Activation: restart Python server, then hard-refresh browser. No C rebuild. User
+server/runs untouched. Full regression run underway; final result recorded below.
+Outstanding: user inspect first absorber-bias/gain-current scan with interaction
+ON and enough propagation time. Distance input, widths/chirp metrics and sweep
+resume/portable field states are later enhancements. Existing physical calibration,
+carrier-photon conservation, finite spatial/FIR energy caveats remain.
+
+Full regression result: **185 passed in65.89s**, DIODESIM_THREADS=2, isolated local
+socket permission. The final added point-failure continuation case was also
+included in the subsequent14-case sweep-only pass. No unresolved test failures.

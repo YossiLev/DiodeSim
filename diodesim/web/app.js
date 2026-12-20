@@ -176,6 +176,13 @@ function chart(id, series, xlabel, ylabel="Normalized value", bounds=null, xGrid
       if(started)ctx.lineTo(x,y);else{ctx.moveTo(x,y);started=true;}
     }
     ctx.stroke();
+    if(a.points){
+      ctx.fillStyle=a.color||colors[index%3];
+      for(let i=0;i<(a.x||[]).length;i++)if(Number.isFinite(a.y[i])){
+        const px=l+(a.x[i]-xmin)/(xmax-xmin)*(w-l-r),py=t+(ymax-a.y[i])/(ymax-ymin)*(h-t-b);
+        ctx.beginPath();ctx.arc(px,py,3*textScale,0,2*Math.PI);ctx.fill();
+      }
+    }
   });ctx.restore();
 }
 function wavelengthSpectrum(spectrum, carrierNm) {
@@ -441,15 +448,26 @@ function increment(){const value=Number($("increment").value);if(!Number.isInteg
 function readDraft(){const result={...draft};for(const n of document.querySelectorAll("[data-config]")){if(!n.value.trim())throw new Error("Fill every numerical configuration field");result[n.dataset.config]=Number(n.value);}return result;}
 function showEstimate(d){$("grid-estimate").textContent=`Δt = ${fmt(d.dt_ps,5)} ps · Δz = ${fmt(d.dz_um,3)} μm · ${d.temporal_substeps||1} time samples / section\n${d.gain_cells} gain + ${d.absorber_cells} absorber cells\n${d.roundtrip_steps.toLocaleString()} samples / round trip\nApproximate main state: ${fmt(d.estimated_state_mb,1)} MB (workspace adds overhead)`;}
 function selectedRun(){const id=$("saved-runs").value;if(!id)throw new Error("Save or import a checkpoint first");return id;}
-globalThis.applyOpticsToSimulationDraft=async function(optics, keepTemporal) {
-  if(!draft)throw Error("Wait for the server configuration before staging optics.");
-  const source=readDraft(),ratio=source.absorber_length_mm/(source.gain_length_mm+source.absorber_length_mm);
+function configurationWithOptics(source,optics,keepTemporal) {
+  const ratio=source.absorber_length_mm/(source.gain_length_mm+source.absorber_length_mm);
   const geometry={version:1};
   for(const side of ["left","right"])geometry[side]={mirror_mm:optics[side].mirrorMm,lenses:optics[side].lenses.map(l=>({type:l.type,axis:l.axis,position_mm:l.positionMm,focal_mm:l.focalMm}))};
-  const next={...source,optics_geometry:geometry,arm_mode:"full",temporal_filter_enabled:keepTemporal,
+  return {...source,optics_geometry:geometry,arm_mode:"full",temporal_filter_enabled:keepTemporal,
     wavelength_nm:optics.wavelengthNm,group_index:optics.diodeGroupIndex,gain_length_mm:optics.diodeLengthMm*(1-ratio),absorber_length_mm:optics.diodeLengthMm*ratio,
     stripe_width_um:optics.apertureSlowUm,window_width_um:Math.max(source.window_width_um,optics.apertureSlowUm*1.5)};
-  const checked=await api("/api/validate",{config:next});draft=checked.config;buildForm();showEstimate(checked.derived);
+}
+globalThis.testConfigurationFromEditors=function() {
+  if(!draft||!globalThis.DiodeOpticsUI)throw Error("Wait for Setup and Optics to finish loading.");
+  const optics=globalThis.DiodeOptics.validate(globalThis.DiodeOpticsUI.getConfig());
+  const source=readDraft();
+  const next=configurationWithOptics(source,optics,$("optics-keep-temporal").checked);
+  // Keep the explicit Setup bypass available for propagation/speed comparisons.
+  next.arm_mode=source.arm_mode;
+  return next;
+};
+globalThis.applyOpticsToSimulationDraft=async function(optics, keepTemporal) {
+  if(!draft)throw Error("Wait for the server configuration before staging optics.");
+  const checked=await api("/api/validate",{config:configurationWithOptics(readDraft(),optics,keepTemporal)});draft=checked.config;buildForm();showEstimate(checked.derived);
   location.hash="setup";
   message("Optical geometry staged for the next new run. Mirror distances set delays, full slow-axis ABCD propagates the fields, and mirror profiles use one-way ABCD. Wavelength, group index, chip length (gain/absorber ratio preserved) and stripe width were copied. Source waist/divergence and assumed pulse spacing do not seed or constrain the simulation. Click Start new run to apply.");
 };

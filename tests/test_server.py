@@ -275,3 +275,30 @@ def test_single_pulse_bench_isolated_incremental_and_readonly_lineouts(service):
     paused=wait_for(service,'/api/test/state',lambda s:s['status']=='paused')
     assert paused['snapshot']['step']<20000042
     assert service('/api/state')['snapshot']==before
+
+
+def test_single_pulse_sweep_isolated_results_stop_and_validation(service):
+    before=service('/api/state')['snapshot']
+    config={'nx':16,'nz':20,'arm_mode':'delay_only'}
+    service('/api/test/initialize',{'config':config,'pulse':{'duration_ps':20,'energy_pj':2}})
+    single=service('/api/test/state')['snapshot']
+    payload={'config':config,'pulse':{'duration_ps':20,'energy_pj':.001,
+        'position_mm':4.75,'absorber_enabled':True},'parameter':'absorber_bias_v',
+        'start':3,'stop':6,'step':1.5,'steps':23}
+    service('/api/test/sweep',payload)
+    done=wait_for(service,'/api/test/sweep',lambda s:s['status']=='complete')
+    assert [p['value'] for p in done['completed']]==[3,4.5,6]
+    assert all(p['steps']==23 for p in done['completed'])
+    assert done['completed'][0]['energy_pj']>done['completed'][-1]['energy_pj']
+    assert service('/api/test/state')['snapshot']==single
+    assert service('/api/state')['snapshot']==before
+    for updates in [{'steps':True},{'pulse':{'energy_pj':-1}},{'step':0}]:
+        with pytest.raises(urllib.error.HTTPError):
+            service('/api/test/sweep',{**payload,**updates})
+        assert service('/api/test/sweep')['completed']==done['completed']
+    service('/api/test/sweep',{**payload,'steps':20_000_000})
+    service('/api/test/sweep/stop',{})
+    stopped=wait_for(service,'/api/test/sweep',lambda s:s['status']=='stopped')
+    assert len(stopped['completed'])<3
+    assert service('/api/test/state')['snapshot']==single
+    assert service('/api/state')['snapshot']==before

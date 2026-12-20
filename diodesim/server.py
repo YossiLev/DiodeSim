@@ -16,6 +16,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 from .config import Configuration
 from .worker import WorkerSession, run_worker, sweep_worker
 from .beam_test import run_test_worker
+from .beam_sweep import run_pulse_sweep_worker
 
 WEB = Path(__file__).parent / "web"
 SWEEP_PARAMETERS = {"collision_mm", "absorber_bias_v", "gain_current_a", "grating_gdd_ps2", "output_fraction"}
@@ -56,6 +57,19 @@ def sweep_plan(payload):
             "independent_seeds": independent}
 
 
+def pulse_sweep_plan(payload):
+    # Share parameter/range/config validation with the main sweep, but evolve
+    # exact fine time steps rather than round trips and disable spontaneous noise.
+    plan = sweep_plan({**payload, 'replicates':1, 'roundtrips':1})
+    steps = payload.get('steps')
+    if type(steps) is not int or not 1 <= steps <= 20_000_000:
+        raise ValueError('Steps per pulse must be an integer from 1 to 20,000,000')
+    pulse = payload.get('pulse', {})
+    if not isinstance(pulse, dict):
+        raise ValueError('Pulse definition must be an object')
+    return {k: plan[k] for k in ('config','parameter','values')} | {'steps':steps,'pulse':pulse}
+
+
 class Application:
     def __init__(self, directory):
         self.directory = Path(directory).resolve()
@@ -64,6 +78,8 @@ class Application:
         self.run = WorkerSession(run_worker, (Configuration().to_dict()), str(self.directory), self.recording_directory.name)
         self.test = None
         self.test_lock = threading.Lock()
+        self.pulse_sweep = None
+        self.pulse_sweep_lock = threading.Lock()
         self.study = None
         self.study_lock = threading.Lock()
         self.run.send("inspect")
@@ -74,6 +90,13 @@ class Application:
                 self.test = WorkerSession(run_test_worker,self.recording_directory.name)
                 self.test.send("inspect")
             return self.test
+
+    def test_sweep(self):
+        with self.pulse_sweep_lock:
+            if self.pulse_sweep is None:
+                self.pulse_sweep = WorkerSession(run_pulse_sweep_worker,self.recording_directory.name)
+                self.pulse_sweep.send('inspect')
+            return self.pulse_sweep
 
     def saved_path(self, ident, suffix):
         if not isinstance(ident, str) or not re.fullmatch(r"[a-f0-9]{32}", ident):
@@ -98,6 +121,8 @@ class Application:
         self.run.close()
         if self.test:
             self.test.close()
+        if self.pulse_sweep:
+            self.pulse_sweep.close()
         self.recording_directory.cleanup()
         if self.study:
             self.study.close()
@@ -153,6 +178,9 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/test/state":
                 since = parse_qs(urlsplit(self.path).query).get("since_snapshot", [None])[0]
                 return self.json(self.app.beam_test().state(since_snapshot=since))
+            if path == "/api/test/sweep":
+                return self.json(self.app.pulse_sweep.state() if self.app.pulse_sweep else
+                                 {'status':'idle','completed':[],'total':0})
             if path == "/api/recording/frame":
                 query = parse_qs(urlsplit(self.path).query)
                 body = self.app.run.send("recording_frame", {"id":query.get("id", [None])[0],
@@ -202,6 +230,11 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("Request must be a JSON object")
             if path in ("/api/test/initialize","/api/test/advance","/api/test/lineout","/api/test/pause"):
                 return self.json(self.app.beam_test().send(path.rsplit("/",1)[-1],payload))
+            if path == '/api/test/sweep':
+                plan = pulse_sweep_plan(payload)
+                return self.json(self.app.test_sweep().send('start',plan))
+            if path == '/api/test/sweep/stop':
+                return self.json(self.app.test_sweep().send('stop'))
             if path == "/api/validate":
                 c = Configuration.from_dict(payload.get("config", {}))
                 return self.json({"config": c.to_dict(), "derived": c.derived()})

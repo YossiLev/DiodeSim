@@ -222,8 +222,13 @@ the browser for this feature; the native ABI remains11, with no new C rebuild.
 
 Open **07 Single-pulse test bench**. Fill the pulse definition and pJ conversion
 scale, choose initial z/direction and interaction switches, then Create/reset.
-The active cavity configuration is copied into a separate test worker. All losses
-and material switches initially off provides a clean propagation baseline.
+Each Create/reset reads the current Experiment setup and Optics editors directly;
+you do not need Start new run or Stage geometry first. It rebuilds the separate
+test worker state with the current grid/material settings and lens/mirror geometry.
+Optics also supplies wavelength, group index, chip length (Setup section ratio
+preserved), stripe width and its temporal-filter checkbox. Setup controls the arm
+bypass mode. The main simulation remains unchanged. All losses and material
+switches initially off provides a clean propagation baseline.
 
 Advance steps (one step=the displayed solver Δt) or advance one RT. Repeat without
 reinitializing. Inspect original/current pulse at different x values; use peak
@@ -240,3 +245,36 @@ are temporary, with one initial intensity disk map (8*Nt*Nx bytes).
 Rebuild with `.venv/bin/python -m diodesim.build_native` (ABI12), restart the Python
 server, then hard-refresh the browser. Ordinary main-run switches default to the
 original full gain/absorber/passive behavior.
+
+### Single-pulse parameter sweeps
+
+In **07 Single-pulse test bench**, fill the pulse definition and switches, then
+use **4 · Single-pulse parameter sweep**. Choose the parameter, start/end/positive
+step, and number of finest solver time steps per pulse. Press **Start sweep**;
+Create/reset and Start new run are not prerequisites. The current Setup and
+Optics editors are captured at sweep start, then held fixed except for the swept
+parameter. Each point starts with a fresh pulse of the specified energy and fresh
+biased no-light carriers, with noise disabled. Points do not continue one another.
+
+Bias, gain current, GDD and output fraction are available. Nominal collision
+coordinate is derived from Optics geometry and cannot be swept as an independent
+number. Enable the relevant interaction switch; an inactive parameter can produce
+a flat curve. GDD requires full arms/temporal filtering, and output fraction needs
+passive losses enabled. Advance far enough to reach the affected arm or section.
+
+The final stored-field energy chart and table update after each finished point.
+The table includes energy ratio and actual elapsed ps (dt times exact step count).
+This first version uses time steps rather than a distance, since propagation
+speed differs in semiconductor and air. At most50 points, positive sweep step,
+1–20,000,000 time steps per point. End is included when reached by the increment.
+
+**Stop sweep** keeps completed results and discards the unfinished point. Export
+JSON to retain the complete plan, pulse definition, warnings and result records.
+Results are otherwise temporary and replaced by the next sweep. The sweep uses
+its own worker and leaves both the main run and individual test pulse unchanged.
+Only one sweep pulse is held at a time; temporary initial-reference disk storage
+is released between points. Energy remains a conversion-based numerical estimate,
+with the same calibration and finite-window/dispersion limitations as the bench.
+
+Restart the Python server and hard-refresh the browser for this feature. No C
+rebuild is needed.

@@ -1,12 +1,20 @@
 "use strict";
 (function(){
   let snapshot=null,status="paused",progress={},revision=null,busy=false,polling=false;
+  let sweep={status:"idle",completed:[],total:0};
+  const sweepLabels={absorber_bias_v:"Absorber reverse bias (V)",gain_current_a:"Gain current (A)",
+    grating_gdd_ps2:"Grating GDD (ps²)",output_fraction:"Output extracted power fraction"};
   function shown(){return !$("beamtest").hidden;}
   function controls(){
     const running=status==="running";
     for(const id of ["test-create","test-advance","test-round","test-lineout","test-align","test-shift-reset"])
       $(id).disabled=busy||running||(id!=="test-create"&&!snapshot);
     $("test-pause").disabled=busy||!running;
+    $("test-sweep-start").disabled=busy||sweep.status==="running";
+    $("test-sweep-stop").disabled=busy||sweep.status!=="running";
+    $("test-sweep-export").disabled=!sweep.plan;
+    $("test-sweep-status").textContent=`${sweep.status} · ${sweep.completed.length} / ${sweep.total} points`+
+      (sweep.status==="running"?` · value ${fmt(sweep.current_value,6)} · step ${fmt(sweep.current_step,0)} / ${fmt(sweep.steps,0)}`:"");
     const switches=[["test-gain","gain_enabled","Gain"],
       ["test-absorber","absorber_enabled","Absorber"],
       ["test-passive","passive_losses_enabled","Passive losses"]];
@@ -24,7 +32,10 @@
     if(polling)return;
     polling=true;
     try{
-      const result=await api("/api/test/state"+(revision?"?since_snapshot="+encodeURIComponent(revision):""));
+      const [result,sweepResult]=await Promise.all([
+        api("/api/test/state"+(revision?"?since_snapshot="+encodeURIComponent(revision):"")),
+        api("/api/test/sweep")]);
+      sweep=sweepResult;
       status=result.status;progress=result.progress||{};
       if(Object.prototype.hasOwnProperty.call(result,"snapshot"))snapshot=result.snapshot;
       if(result.snapshot_revision)revision=result.snapshot_revision;
@@ -40,18 +51,23 @@
   }
   function read(id){const input=$(id);if(!input.value.trim())throw Error("Fill all test parameters.");const n=Number(input.value);if(!Number.isFinite(n))throw Error("Use finite test parameters.");return n;}
   async function lineout(){await api("/api/test/lineout",{x_um:read("test-x"),shift_ps:read("test-shift"),view_ps:read("test-view")});}
-  $("test-create").onclick=()=>run(async()=>{
-    if(!state?.snapshot)throw Error("Wait for the active cavity configuration.");
-    await api("/api/test/initialize",{config:state.snapshot.config,pulse:{
+  function definition(){return {config:globalThis.testConfigurationFromEditors(),pulse:{
       duration_ps:read("test-duration"),width_um:read("test-width"),energy_pj:read("test-energy"),
       power_scale:read("test-scale"),position_mm:read("test-position"),order:read("test-order"),
       direction:$("test-direction").value,gain_enabled:$("test-gain").checked,
-      absorber_enabled:$("test-absorber").checked,passive_losses_enabled:$("test-passive").checked}});
+      absorber_enabled:$("test-absorber").checked,passive_losses_enabled:$("test-passive").checked}};}
+  $("test-create").onclick=()=>run(async()=>{
+    await api("/api/test/initialize",definition());
     $("test-x").value="0";$("test-shift").value="0";
   });
   $("test-advance").onclick=()=>run(()=>api("/api/test/advance",{steps:read("test-steps")}));
   $("test-round").onclick=()=>run(()=>api("/api/test/advance",{steps:snapshot.roundtrip_steps}));
   $("test-pause").onclick=()=>run(()=>api("/api/test/pause",{}));
+  $("test-sweep-start").onclick=()=>run(()=>api("/api/test/sweep",{...definition(),
+    parameter:$("test-sweep-parameter").value,start:read("test-sweep-from"),stop:read("test-sweep-through"),
+    step:read("test-sweep-increment"),steps:read("test-sweep-steps")}));
+  $("test-sweep-stop").onclick=()=>run(()=>api("/api/test/sweep/stop",{}));
+  $("test-sweep-export").onclick=()=>download("diodesim-pulse-sweep.json",sweep);
   for(const id of ["test-gain","test-absorber","test-passive"])$(id).onchange=controls;
   $("test-lineout").onclick=()=>run(lineout);
   $("test-view").onchange=()=>{if(snapshot&&status!=="running")run(lineout);};
@@ -60,7 +76,19 @@
   $("test-align").onclick=()=>run(async()=>{$("test-shift").value=snapshot.peak_shift_ps;await lineout();});
   $("test-shift-reset").onclick=()=>run(async()=>{$("test-shift").value=0;await lineout();});
   function redraw(){
-    controls();if(!snapshot||!shown())return;
+    controls();if(!shown())return;
+    const completed=sweep.completed.filter(p=>p.status==="complete");
+    chart("test-sweep-chart",[{x:completed.map(p=>p.value),y:completed.map(p=>p.energy_pj),points:true}],
+      sweepLabels[sweep.plan?.parameter]||"Swept parameter","Final stored-field energy (pJ)");
+    const tbody=$("test-sweep-results");tbody.replaceChildren();
+    for(const point of sweep.completed){
+      const row=document.createElement("tr");
+      for(const value of [fmt(point.value,6),point.status,point.status==="complete"?fmt(point.energy_pj,8):point.error,
+        fmt(point.energy_ratio,6),fmt(point.elapsed_ps,5)]){
+        const cell=document.createElement("td");cell.textContent=value;row.append(cell);
+      }tbody.append(row);
+    }
+    if(!snapshot)return;
     const s=snapshot;
     chart("test-chart",[s.initial,{...s.current,color:colors[1],dashed:true}],
       "Unfolded cavity travel time from left facet, heading right (ps)","Power density (W/μm)");
@@ -84,9 +112,9 @@
     ctx.strokeStyle=colors[1];ctx.setLineDash([4,4]);ctx.beginPath();ctx.moveTo(l+(w-l-r)*boundary/length,t);ctx.lineTo(l+(w-l-r)*boundary/length,h-b);ctx.stroke();ctx.setLineDash([]);
     $("test-carrier-caption").textContent=`Shared instantaneous N at step ${s.step}. Dashed boundary separates gain and absorber. Scale0–1. Carriers start at the biased no-light steady state.`;
   }
-  globalThis.DiodeBeamTest={redraw,refresh,getState:()=>snapshot};
+  globalThis.DiodeBeamTest={redraw,refresh,getState:()=>snapshot,getSweep:()=>sweep};
   window.addEventListener("hashchange",()=>{if(shown())refresh().catch(e=>message(e.message,true));});
-  setInterval(()=>{if(shown()||status==="running")refresh().catch(e=>message(e.message,true));},1000);
+  setInterval(()=>{if(shown()||status==="running"||sweep.status==="running")refresh().catch(e=>message(e.message,true));},1000);
   if(shown())refresh().catch(e=>message(e.message,true));
   controls();
 })();

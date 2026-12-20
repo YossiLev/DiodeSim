@@ -190,6 +190,17 @@ def main():
     evaluate('document.getElementById("test-advance").click()')
     wait('DiodeBeamTest.getState()?.step===34 && !document.getElementById("test-advance").disabled')
     assert evaluate('state.snapshot.step') == main_step
+    edit('test-sweep-from',3)
+    edit('test-sweep-through',6)
+    edit('test-sweep-increment',1.5)
+    edit('test-sweep-steps',17)
+    evaluate('document.getElementById("test-sweep-start").click()')
+    wait('DiodeBeamTest.getSweep().status==="complete" && DiodeBeamTest.getSweep().completed.length===3')
+    assert evaluate('DiodeBeamTest.getSweep().completed.every(p=>p.steps===17 && p.status==="complete")')
+    assert evaluate('document.getElementById("test-sweep-results").children.length')==3
+    assert not evaluate('document.getElementById("test-sweep-export").disabled')
+    assert evaluate('DiodeBeamTest.getState().step')==34
+    assert evaluate('state.snapshot.step')==main_step
     for width in [1700,1100,390]:
         call("Emulation.setDeviceMetricsOverride", {"width":width,"height":1200,"deviceScaleFactor":1,"mobile":False})
         assert not evaluate('document.documentElement.scrollWidth>innerWidth+2'), width

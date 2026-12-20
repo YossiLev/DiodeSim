@@ -557,8 +557,12 @@ those modes. No C rebuild is required for this feature; restart and refresh.
 
 ### Independent single-pulse test bench
 
-Menu07 creates a separate, noise-free test state using the active cavity's
-configuration. It does not pause, reset or otherwise mutate the main simulation.
+Menu07 creates a separate, noise-free test state from the current Experiment
+setup and Optics editors on every Create/reset. Neither Start new run nor Stage
+geometry is required. Optics supplies current lenses/mirrors, wavelength, group
+index, chip length (preserving Setup gain/absorber ratio) and stripe width. Setup
+supplies grid/material parameters and the arm bypass mode; the Optics temporal
+filter checkbox is used. Invalid settings preserve the existing test. It does not pause, reset or otherwise mutate the main simulation.
 The sidebar buttons still control the main run; use the controls on the test page.
 
 1. Define intensity temporal FWHM (ps), Gaussian-envelope1/e² intensity radius
@@ -607,3 +611,21 @@ The original intensity map is an immutable float64 temporary disk map, removed
 on replacement/server shutdown; tests are not currently portable checkpoints.
 Native ABI12 supports the test switches. Rebuild, restart and hard-refresh after
 updating to this feature. No new dependencies.
+
+### Single-pulse parameter sweeps
+
+The test bench includes a separate **Start sweep** section: current pulse definition
+and Setup/Optics, parameter start/end/positive step, and exact time steps per point.
+A fresh noise-free pulse and biased carrier equilibrium are created for every
+value. Final stored-field energy (pJ) is plotted against the parameter as points
+finish; the table also records energy ratio and elapsed ps. Gain current, absorber
+bias, GDD and output fraction use the same parameter laws as the ordinary bench.
+The relevant interaction/filter must be enabled, and the pulse must reach it.
+Nominal collision position is unavailable with mirror-derived geometry.
+
+Up to50 points and20million fine steps per point. A separate lazy worker keeps
+one sweep pulse at a time. It preserves the main run and individual test pulse;
+Stop keeps finished points, discards the unfinished point. Temporary results can
+be exported as JSON, including captured configuration/pulse, dt, warnings and
+per-point energy. No full fields/checkpoints are retained per point. Later metrics
+can be added to the same per-point result records. See HOW_TO_RUN.md for workflow.
