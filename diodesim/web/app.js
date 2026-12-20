@@ -73,7 +73,7 @@ function buildForm() {
       ["left_b_m","Left arm B (m)"],["right_b_m","Right arm B (m)"],["left_c_inv_m","Left arm C (m⁻¹)"],["right_c_inv_m","Right arm C (m⁻¹)"]],
     material:[["gain_recovery_ps","Gain recovery (ps)"],["absorber_recovery_ps","Absorber recovery at 4.8 V (ps)","Assumed τ ∝ (4.8 / V)²"],
       ["gain_coefficient_mm","Gain coefficient (mm⁻¹)"],["absorption_coefficient_mm","Absorption at 4.8 V (mm⁻¹)","Assumed absorption ∝ V / 4.8"],
-      ["internal_loss_mm","Internal loss (mm⁻¹)"],["gain_saturation_ps","Gain saturation scale (a.u.·ps)"],["absorber_saturation_ps","Absorber saturation scale (a.u.·ps)"],
+      ["internal_loss_mm","Internal loss (mm⁻¹)"],["power_density_scale","Power-density scale W / (µm · a.u.)","Vertical mode already integrated; shared by output diagnostics and test pulses. Changing this scale changes the physical interpretation of saturation settings."],["gain_saturation_ps","Gain saturation scale (a.u.·ps)"],["absorber_saturation_ps","Absorber saturation scale (a.u.·ps)"],
       ["alpha_gain","Gain amplitude–phase factor"],["alpha_absorber","Absorber amplitude–phase factor"]],
     numerical:[["nx","Lateral cells","16–256; refine to check convergence","1"],["nz","Longitudinal material sections","20–1,200; spatial resolution requires convergence checks","1"],["temporal_substeps","Time samples per section transit","1 = reference scheme; >1 keeps fine time sampling with fewer material sections (experimental)","1"],["window_width_um","Lateral window (μm)"],
       ["noise_amplitude","Noise amplitude","Normalized additive field noise; section weighting preserves per-transit variance"],["seed","Master seed","Integer 0–4,294,967,295","1"]]
@@ -343,23 +343,24 @@ function drawDiodeProbes(){
     $("probe-title-"+i).textContent=`x = ${fmt(plot.requested_x_um,2)} μm · sampled cell x = ${fmt(plot.actual_x_um,3)} μm`;
     const input=$("probe-x-"+i);
     if(!input.dataset.edited&&document.activeElement!==input)input.value=plot.requested_x_um;
-    const peak=Math.max(...plot.beam,1e-30);
+    const beam=plot.beam.map(v=>v*(state.snapshot.config.power_density_scale??1));
+    const peak=Math.max(...beam,1e-30);
     chart("probe-chart-"+i,[
-      {x:plot.x,y:plot.beam,color:colors[0]},
+      {x:plot.x,y:beam,color:colors[0]},
       {x:plot.x,y:plot.gain,color:colors[2],carrier:true},
       {x:plot.x,y:plot.absorber,color:colors[1],carrier:true}
-    ],"Time within sampled round trip (ns)","Beam intensity (a.u.)",[0,data.roundtrip_ns,0,peak]);
+    ],"Time within sampled round trip (ns)","Beam power density (W/μm)",[0,data.roundtrip_ns,0,peak]);
   });
 }
 function drawAll(){
   if(!$("beamtest").hidden){globalThis.DiodeBeamTest?.redraw();return;}
   if(!$("optics").hidden){globalThis.DiodeOpticsUI?.redraw();return;}
   if(!state?.snapshot)return;const s=state.snapshot;
-  chart("train-chart",[s.train],"Time within cavity window (ns)","Output power (a.u.)");chart("history-chart",[s.history],"Completed round trips","Energy (a.u.)");chart("pulse-chart",[s.pulse],"Local time from strongest peak (ps)");
+  chart("train-chart",[s.power.train],"Time within cavity window (ns)","Output power (W)");chart("history-chart",[s.power.history],"Completed round trips","Output energy / RT (pJ)");chart("pulse-chart",[s.power.pulse],"Local time from strongest peak (ps)","Output power (W)");
   drawDiode();
   drawOpticalSpectrum();
   drawDiodeProbes();
-  chart("rf-chart",[s.rf],"Frequency (GHz)","Relative power (dB)",[0,1,-120,0]);chart("compression-chart",[s.pulse,s.compressed],"Local time (ps)","Teal: output · orange: compressed");chart("ac-chart",[s.autocorrelation],"Delay (ps)","Normalized autocorrelation");
+  chart("rf-chart",[s.rf],"Frequency (GHz)","Relative power (dB)",[0,1,-120,0]);chart("compression-chart",[s.power.pulse,{...s.power.compressed,color:colors[1]}],"Local time (ps)","Power (W) · output / compressed");chart("ac-chart",[s.autocorrelation],"Delay (ps)","Normalized autocorrelation");
   const channel=s.channels[$("observation").value],screen=channel.fourier_screen;
   chart("spatial-chart",screen?.available?[channel,{...screen,color:colors[1],dashed:true}]:[channel],
     channel.unit==="mrad"?"Lateral angle (mrad)":screen?"Position at mirror / screen (μm)":"Lateral position (μm)");
@@ -367,7 +368,7 @@ function drawAll(){
   $("mirror-screen-legend").textContent=screen
     ? "Solid teal: mirror intensity. Dashed orange: external Fourier-screen intensity; 10 cm → f = 10 cm lens → 10 cm. Each curve uses its own peak normalization and physical position axis. Both average the same round trip. "+(screen.available?"Fourier intensity is phase-sensitive, but does not uniquely determine the mirror phase.":"Continue for one complete round trip to collect the screen profile.")
     : "";
-  if(studyState){const done=(studyState.completed||[]).filter(j=>j.run);chart("sweep-chart",[{x:done.map(j=>j.value),y:done.map(j=>j.run.metrics.output_energy_au)}],studyState.plan?.parameter||"Parameter","Output energy (a.u.)");}
+  if(studyState){const done=(studyState.completed||[]).filter(j=>j.run);chart("sweep-chart",[{x:done.map(j=>j.value),y:done.map(j=>j.run.metrics.output_energy_pj??j.run.metrics.output_energy_au*(j.run.config.power_density_scale??1))}],studyState.plan?.parameter||"Parameter","Output energy / RT (pJ)");}
   if(comparison)drawComparison();
 }
 function renderProgress(){
@@ -405,7 +406,7 @@ function render(){
   $("diagnostics-status").textContent=analysis?.deferred
     ? `Graphs update at completed round trips; intermediate updates carry only round-trip/time numbers. Spectra, autocorrelation and compression ${analysis.step==null?"have not been computed":`are from RT ${fmt(analysis.roundtrip,3)}`}. They refresh automatically when the run pauses.`
     : `Full temporal diagnostics computed at RT ${fmt(analysis?.roundtrip ?? s.fractional_roundtrip,3)}. Repeated views reuse the cached analysis.`;
-  $("metric-rt").textContent=s.roundtrip;$("metric-energy").textContent=fmt(m.output_energy_au);$("metric-width").textContent=fmt(m.fwhm_ps,2);$("metric-peaks").textContent=m.peaks_above_30_percent;
+  $("metric-rt").textContent=s.roundtrip;$("metric-energy").textContent=fmt(m.output_energy_pj)+" pJ";$("metric-width").textContent=fmt(m.fwhm_ps,2);$("metric-peaks").textContent=m.peaks_above_30_percent;
   $("model-notice").textContent=`Uncalibrated numerical prototype. ${c.arm_mode==="delay_only"?"DELAY-ONLY ARM TEST: dispersion, filtering, spatial maps and mirror loss bypassed. ":""}Δt ${fmt(d.dt_ps,4)} ps; ${c.nz} × ${c.nx} diode cells. ${(c.temporal_substeps||1)>1?`EXPERIMENTAL SECTION DELAYS: ${c.temporal_substeps} temporal samples per section; compare finer material grids. `:""} ${d.dt_ps>.1?"Coarse grid: unsuitable for resolving a 1 ps pulse accurately. ":"Resolution still requires convergence checks. "}No coherent carrier grating, material-polarization dynamics, or carrier diffusion yet. Powers and saturation scales are normalized.`;
   $("model-notice").classList.toggle("warning",d.dt_ps>.1);
   const chip=$("chip-order");chip.replaceChildren();for(const key of c.orientation==="absorber_right"?["gain","absorber"]:["absorber","gain"]){const n=document.createElement("span");n.className=key;n.textContent=key==="gain"?`Gain · ${c.gain_length_mm} mm`:`SA · ${c.absorber_length_mm} mm`;chip.append(n);}
@@ -513,7 +514,7 @@ bind("export-traces",async()=>{if(!state?.snapshot)throw new Error("No numerical
 async function refreshStudy(){
   const study=await api("/api/study");studyState=study;renderCalculationStatus();if(!$("sweep-status"))return;
   $("sweep-status").textContent=`${study.status} · ${(study.completed||[]).length} / ${study.total||0} jobs · current job ${fmt((study.job_fraction||0)*100,1)}%`;
-  const body=$("sweep-results");body.replaceChildren();for(const job of study.completed||[]){const tr=document.createElement("tr");for(const text of [job.value,job.seed,job.status,job.run?fmt(job.run.metrics.output_energy_au):job.error]){const td=document.createElement("td");td.textContent=text;tr.append(td);}body.append(tr);}
+  const body=$("sweep-results");body.replaceChildren();for(const job of study.completed||[]){const tr=document.createElement("tr");for(const text of [job.value,job.seed,job.status,job.run?fmt(job.run.metrics.output_energy_pj??job.run.metrics.output_energy_au*(job.run.config.power_density_scale??1)):job.error]){const td=document.createElement("td");td.textContent=text;tr.append(td);}body.append(tr);}
 }
 function drawComparison(){
   if(!comparison)return;

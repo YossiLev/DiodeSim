@@ -72,7 +72,10 @@ class BeamTest:
         if not isinstance(spec,dict):
             raise ValueError('Pulse definition must be an object')
         self.spec = dict(spec)
-        self.scale = number(spec,'power_scale',1,1e-15,1e15)
+        # Accept old API pulse definitions by promoting their scale into config.
+        if 'power_scale' in spec:
+            config = config.changed(power_density_scale=number(spec,'power_scale',1,1e-15,1e15))
+        self.scale = config.power_density_scale
         self.energy = number(spec,'energy_pj',1,1e-15,1e12)
         self.width = number(spec,'width_um',60,1e-6,1e7)
         self.order = number(spec,'order',0,0,3)

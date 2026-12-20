@@ -69,11 +69,14 @@ def main():
     assert evaluate('document.querySelector(".nav").nextElementSibling.matches(".sidebar-run")')
     assert evaluate('[...document.querySelectorAll(".nav a")].map(a=>a.hash).slice(4,6)') == ["#optics","#studies"]
     assert evaluate('document.querySelectorAll("#new-run").length') == 1
-    evaluate('draft.nx=16;draft.nz=20;draft.orientation="absorber_left";buildForm();document.getElementById("increment").value="1"')
+    evaluate('draft.nx=16;draft.nz=20;draft.power_density_scale=2.5;draft.orientation="absorber_left";buildForm();document.getElementById("increment").value="1"')
     click("new-run")
     wait('state?.status === "paused" && state?.snapshot?.roundtrip===1 && !busy')
     assert evaluate('state.snapshot.config.orientation') == "absorber_left"
     assert evaluate('state.snapshot.metrics.output_energy_au') > 0
+    assert evaluate('state.snapshot.metrics.output_energy_pj/state.snapshot.metrics.output_energy_au')==2.5
+    assert evaluate('document.getElementById("metric-energy").textContent.endsWith(" pJ")')
+    assert evaluate('state.snapshot.units.power')=='W'
     assert evaluate('state.snapshot.diode_captures.events.length') >= 2
     assert evaluate('selectedDiodeFrame().event.step === state.snapshot.diode_captures.events[0].step')
     evaluate('document.getElementById("diode-moment").value="1";document.getElementById("diode-moment").dispatchEvent(new Event("change"))')

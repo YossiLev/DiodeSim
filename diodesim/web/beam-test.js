@@ -54,7 +54,7 @@
   async function lineout(){await api("/api/test/lineout",{x_um:read("test-x"),shift_ps:read("test-shift"),view_ps:read("test-view")});}
   function definition(){return {config:globalThis.testConfigurationFromEditors(),pulse:{
       duration_ps:read("test-duration"),width_um:read("test-width"),energy_pj:read("test-energy"),
-      power_scale:read("test-scale"),position_mm:read("test-position"),order:read("test-order"),
+      position_mm:read("test-position"),order:read("test-order"),
       direction:$("test-direction").value,gain_enabled:$("test-gain").checked,
       absorber_enabled:$("test-absorber").checked,passive_losses_enabled:$("test-passive").checked}};}
   $("test-create").onclick=()=>run(async()=>{
@@ -86,6 +86,16 @@
     const profileColor=i=>`hsl(${(i*137.508)%360},65%,38%)`;
     chart("test-sweep-profiles",profiles.map((p,i)=>({...p.profile,color:profileColor(i)})),
       "Time from each final pulse peak (ps)","Power density (W/μm)");
+    for(const section of ["absorber","gain"]){
+      chart(`test-sweep-${section}-history`,profiles.map((p,i)=>p.carrier_history
+        ? {...p.carrier_history[section],color:profileColor(i)} : {x:[],y:[],color:profileColor(i)}),
+        "Elapsed simulation time (ps)",`${section==="gain"?"Gain":"Absorber"} population N`,
+        [0,Math.max(1,...profiles.map(p=>p.elapsed_ps)),0,1]);
+    }
+    const carrierSample=profiles.find(p=>p.carrier_history)?.carrier_history;
+    $("test-sweep-carrier-caption").textContent=carrierSample
+      ? `Carrier histories at x=${fmt(carrierSample.actual_x_um,3)} μm (requested ${fmt(carrierSample.requested_x_um,3)} μm), absorber z=${fmt(carrierSample.absorber.z_mm,4)} mm and gain z=${fmt(carrierSample.gain.z_mm,4)} mm. Fixed N scale 0–1; time starts at pulse initialization, without peak alignment. Colors match the final pulse curves.`
+      : "Each run records N at the represented z center of each section and the selected overlay x. Colors match the final pulse curves.";
     const legend=$("test-sweep-profile-legend");legend.replaceChildren();
     for(const [i,point] of profiles.entries()){
       const item=document.createElement("span");
@@ -106,6 +116,7 @@
     }
     if(!snapshot)return;
     const s=snapshot;
+    $("test-scale-source").textContent=`This test uses Setup power-density scale ${fmt(s.config.power_density_scale??1,6)} W/(µm·a.u.). Setup edits apply on the next Create/reset or Start sweep.`;
     chart("test-chart",[s.initial,{...s.current,color:colors[1],dashed:true}],
       "Unfolded cavity travel time from left facet, heading right (ps)","Power density (W/μm)");
     $("test-initial-energy").textContent=fmt(s.initial_energy_pj,6)+" pJ";

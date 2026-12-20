@@ -9,7 +9,7 @@ const $=id=>{
 };
 const active={gain_enabled:false,absorber_enabled:true,passive_losses_enabled:false};
 const requests=[];
-const editorConfig={nz:120,temporal_substeps:5};
+const editorConfig={nz:120,temporal_substeps:5,power_density_scale:4};
 const context=vm.createContext({$,fmt:String,testConfigurationFromEditors:()=>editorConfig,
   api:async(path,body)=>{requests.push({path,body});if(path==='/api/test/sweep')return {status:'idle',completed:[],total:0};return {status:'paused',snapshot:{
   test_options:active,step:0,dt_ps:.1,roundtrip_steps:100}};},
@@ -32,6 +32,7 @@ vm.runInContext(fs.readFileSync('diodesim/web/beam-test.js','utf8'),context);
   const init=requests.find(r=>r.path==='/api/test/initialize');
   assert.equal(init.body.config,editorConfig,'Create must read editors without an active main snapshot');
   assert.equal(init.body.pulse.absorber_enabled,false);
+  assert.equal('power_scale' in init.body.pulse,false,'Scale comes only from Setup in new requests');
   assert.equal(requests.some(r=>r.path==='/api/reset'||r.path==='/api/advance'),false);
   for(const [id,value] of [['test-sweep-from',3],['test-sweep-through',6],['test-sweep-increment',.5],['test-sweep-steps',123],['test-sweep-profile-x',80],['test-sweep-profile-window',100]])$(id).value=String(value);
   $('test-sweep-parameter').value='absorber_bias_v';

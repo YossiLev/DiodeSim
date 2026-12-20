@@ -173,9 +173,12 @@ def main():
     edit("test-energy",9)
     edit("test-position",-10)
     edit("test-order",2,"change")
+    edit("config-power_density_scale",4,"input")
+    assert evaluate('document.getElementById("test-scale")===null')
     evaluate('document.getElementById("test-create").click()')
     wait('!!DiodeBeamTest.getState() && !document.getElementById("test-advance").disabled')
     assert evaluate('DiodeBeamTest.getState().initial_energy_pj') > 8.999999
+    assert evaluate('DiodeBeamTest.getState().config.power_density_scale')==4
     assert evaluate('DiodeBeamTest.getState().step') == 0
     edit("test-steps",17)
     evaluate('document.getElementById("test-advance").click()')
@@ -201,6 +204,8 @@ def main():
     assert evaluate('document.getElementById("test-sweep-profile-legend").children.length')==3
     assert evaluate('DiodeBeamTest.getSweep().completed.every(p=>p.profile && p.profile.x.length===p.profile.y.length && p.profile.x.includes(0))')
     assert evaluate('new Set([...document.getElementById("test-sweep-profile-legend").children].map(e=>e.style.borderLeftColor)).size')==3
+    assert evaluate('DiodeBeamTest.getSweep().completed.every(p=>p.carrier_history && p.carrier_history.samples===18 && p.carrier_history.absorber.x[0]===0 && p.carrier_history.gain.x[0]===0)')
+    assert evaluate('document.getElementById("test-sweep-carrier-caption").textContent.includes("without peak alignment")')
     assert not evaluate('document.getElementById("test-sweep-export").disabled')
     assert evaluate('DiodeBeamTest.getState().step')==34
     assert evaluate('state.snapshot.step')==main_step
@@ -216,6 +221,9 @@ def main():
     evaluate('document.getElementById("test-sweep-profiles").scrollIntoView({block:"center"})')
     screenshot=call("Page.captureScreenshot", {"format":"png"})
     Path("/tmp/diodesim-sweep-profiles-browser.png").write_bytes(base64.b64decode(screenshot["data"]))
+    evaluate('document.getElementById("test-sweep-absorber-history").scrollIntoView({block:"start"})')
+    screenshot=call("Page.captureScreenshot", {"format":"png"})
+    Path("/tmp/diodesim-sweep-carriers-browser.png").write_bytes(base64.b64decode(screenshot["data"]))
     assert not errors, errors
     ws.close()
     print("Movie browser PASS: requested recording, auto pause, intensity/phase/both controls, phase fade/persistence, synchronized phase and intensity, peak agreement, single-step slider, playback, moment selection, responsive/large text, restore snapshots, continuation; no JS exceptions")

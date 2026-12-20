@@ -505,6 +505,7 @@ class TravelingWaveSolver:
         c = self.config
         order = (np.arange(len(self.output)) + self.step_number) % len(self.output)
         power = self.output_power[order]
+        power_factor = c.power_density_scale*c.window_width_um/c.nx
         maxp = float(power.max())
         center = int(np.argmax(power))
         radius = max(5, min(len(power)//2-1, round(80/c.dt_ps)))
@@ -524,6 +525,7 @@ class TravelingWaveSolver:
             ci = (cc + np.arange(-radius, radius+1)) % len(cp)
             self._analysis_cache = key, {
                 "compressed": {"x": local_time.tolist(), "y": normalized(cp[ci])},
+                "compressed_power": {"x": local_time.tolist(), "y": (cp[ci]*power_factor).tolist()},
                 "autocorrelation": {"x": local_time.tolist(), "y": normalized(autocorrelation[(np.arange(-radius, radius+1))%len(e)])},
                 "spectrum": decimate(frequencies, 10*np.log10(np.maximum(spec/max(float(spec.max()), 1e-300), 1e-12))),
                 "rf": self.rf_spectrum(),
@@ -555,6 +557,7 @@ class TravelingWaveSolver:
         for i, name in enumerate(CHANNELS[:2]):
             channels[name]["fourier_screen"] = mirror_screen.payload(self, i)
         m2 = channels["output_near"]["m2"]
+        energy_au = float(power.sum()*c.dt_ps*c.window_width_um/c.nx)
         # Preview downsampling affects transport/display only; solver arrays and
         # paused/exported snapshots always retain the full numerical resolution.
         iz = np.arange(c.nz) if diagnostics else np.unique(np.linspace(0, c.nz-1, min(c.nz, 160), dtype=int))
@@ -573,7 +576,19 @@ class TravelingWaveSolver:
             "time_ns": self.step_number*c.dt_ps/1000,
             "metrics": {"peak_power_au": maxp, "fwhm_ps": width,
                         "peaks_above_30_percent": len(peaks), "m2_output": m2,
-                        "output_energy_au": float(power.sum()*c.dt_ps*c.window_width_um/c.nx)},
+                        "output_energy_au": energy_au,
+                        "peak_power_w": maxp*power_factor,
+                        "output_energy_pj": energy_au*c.power_density_scale,
+                        "average_output_power_w": energy_au*c.power_density_scale/(len(power)*c.dt_ps)},
+            "units": {"power":"W","energy":"pJ","power_density":"W/µm",
+                      "power_density_scale":c.power_density_scale,
+                      "energy_reference":"Extracted output over the latest cavity window; all pulses combined"},
+            "power": {
+                "train": decimate(np.arange(len(power))*c.dt_ps/1000,power*power_factor,peak=True),
+                "pulse": {"x":local_time.tolist(),"y":(power[local_indices]*power_factor).tolist()},
+                "compressed": analysis_data.get('compressed_power',{'x':[],'y':[]}),
+                "history": {"x":[p[0] for p in self.history],
+                            "y":[p[1]*c.power_density_scale for p in self.history]}},
             "train": decimate(np.arange(len(power))*c.dt_ps/1000, power, peak=True),
             "pulse": {"x": local_time.tolist(), "y": normalized(power[local_indices])},
             **analysis_data,

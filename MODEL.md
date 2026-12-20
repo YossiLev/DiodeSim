@@ -693,3 +693,17 @@ an exact electromagnetic energy including dispersive filter storage. No discrete
 carrier–photon balance is claimed. Lossless identity-delay and zero-GDD unitary
 propagation tests conserve this estimate to roundoff. A changing lateral window
 or finite FIR can expose other numerical effects that require convergence tests.
+
+
+## Output unit convention
+
+Configuration power_density_scale=C defaults to1 W/(µm·a.u.) and defines a
+vertically integrated lateral power density C|E|². Power sums include lateral
+pitch dx exactly once; integrating watts with dt in ps gives pJ directly. Overview
+and output diagnostic temporal curves use physical-conversion watts, output energy
+metrics/history pJ. Energy is extracted output over a cavity window (all pulses).
+Normalized legacy diagnostics remain exported alongside the new power namespace.
+The scale is serialized in configuration, not a native state coefficient: changing
+it does not change ordinary propagation, carriers, RNG, diffraction or loss. A
+fixed-pJ test uses it to normalize the initial field. This convention does not
+calibrate material saturation or enforce carrier–photon conservation.

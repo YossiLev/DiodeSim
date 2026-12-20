@@ -220,8 +220,8 @@ the browser for this feature; the native ABI remains11, with no new C rebuild.
 
 ### Single-pulse verification workflow
 
-Open **07 Single-pulse test bench**. Fill the pulse definition and pJ conversion
-scale, choose initial z/direction and interaction switches, then Create/reset.
+Open **07 Single-pulse test bench**. Set the shared power-density scale in Experiment setup, then fill the pulse
+definition, choose initial z/direction and interaction switches, and Create/reset.
 Each Create/reset reads the current Experiment setup and Optics editors directly;
 you do not need Start new run or Stage geometry first. It rebuilds the separate
 test worker state with the current grid/material settings and lens/mirror geometry.
@@ -297,3 +297,50 @@ ring boundary. Compact final lineouts, their absolute peak travel-time coordinat
 and actual sampled x are included in the JSON export. Long windows use an extrema-
 preserving display reduction; pulse evolution and energy calculations are unchanged.
 Existing completed sweeps need rerunning to collect profiles after this update.
+
+Two more sweep overlays show **Absorber population N** and **Gain population N**
+versus elapsed simulation time. They sample the central represented material cell
+of each section at **Pulse overlay x**, using the same run colors as the pulse
+profiles. The caption reports actual sampled x and z coordinates. Both use fixed
+N limits0–1 and retain their initial values. They are time histories, not final
+population snapshots or averages. Unlike the pulse-shape overlay, time is measured
+from initialization without peak alignment, and the full advancement is shown
+regardless of the pulse overlay window. Recovery after passage is therefore visible.
+
+Every fine step is sampled using the existing carrier probes; long histories are
+reduced with minima/maxima preserved in bounded time bins. Compact carrier curves
+are included in sweep JSON, with sample count and dt. Rerun sweeps after updating
+to acquire these histories. Each test still initializes a single pulse; no two-pulse
+collision initializer is introduced by these displays.
+
+
+### Power and energy units
+
+**Experiment setup → Provisional material law → Power-density scale** is the
+shared conversion factor C in W/(µm·a.u.), default1. There is no separate editable
+test-bench scale. Start new run applies it to a main simulation; Create/reset and
+Start sweep read it directly from Setup for new tests. Continue preserves the
+active main run's scale. Config exports and checkpoints retain it; old files
+without the field default to1.
+
+The model's vertical mode is already integrated: local power density is C|E|²
+in W/µm, output power is C Δx sum_x|E|² in W, and energy in pJ is
+Δt_ps sum_t P_W. Do not multiply by the vertical height or output-coupler fraction
+again. The displayed output is already the extracted beam. Overview output train,
+strongest pulse and external-compression curves use watts; energy history, output
+energy card and main sweep energy use pJ. Local diagnostic probe beams use W/µm.
+Relative spectra, RF spectra, autocorrelation and normalized lateral profiles keep
+their original normalized/relative units. Carrier N and phase are unchanged.
+
+**Output energy / round trip** is the sum of all output pulses in the latest
+cavity window, not energy per individual pulse. Two300pJ pulses contribute600pJ.
+Unit conversion uses full stored samples; display downsampling is not used to
+integrate energy. External compression shows both curves on one power scale.
+
+C changes readout units without changing ordinary field/carrier propagation.
+For a newly created test with specified physical pJ, C also sets the normalized
+initial field amplitude needed for that energy. Keep C fixed while tuning the
+normalized saturation scales. These are conversion-based units: the choice C=1
+and a tuned saturation scale do not establish experimental calibration or repair
+carrier–photon energy conservation. No C/native rebuild is required for this feature;
+restart Python server and hard-refresh browser.

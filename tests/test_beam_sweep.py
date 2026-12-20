@@ -159,3 +159,59 @@ def test_sweep_profiles_keep_energy_scan_amplitude_scaling(tmp_path):
         assert peaks[2]/peaks[0]==pytest.approx(3)
         assert all(r['profile']['requested_x_um']==80 for r in s.completed)
     finally:s.close()
+
+
+@pytest.mark.parametrize('backend',['python','c'])
+@pytest.mark.parametrize('orientation',['absorber_left','absorber_right'])
+def test_carrier_histories_match_each_fine_step(tmp_path,monkeypatch,backend,orientation):
+    import numpy as np
+    monkeypatch.setenv('DIODESIM_BACKEND',backend)
+    config={'nx':16,'nz':20,'temporal_substeps':2,'arm_mode':'delay_only','orientation':orientation}
+    pulse={'duration_ps':20,'energy_pj':10,'position_mm':2.5,'gain_enabled':True,'absorber_enabled':True}
+    p=plan(config=config,pulse=pulse,steps=113,start=4.8,stop=4.8,step=1,profile_x_um=80)
+    sweep=PulseSweep(p,tmp_path)
+    reference=BeamTest(Configuration.from_dict(config),pulse,tmp_path)
+    try:
+        ix=int(np.argmin(abs(reference.solver.x_um-80)))
+        zs=reference.solver.probe_indices[4:6]
+        expected=[reference.solver.carriers[zs,ix].copy()]
+        for _ in range(113):
+            reference.solver.advance(1)
+            expected.append(reference.solver.carriers[zs,ix].astype(np.float32).astype(float))
+        while sweep.status=='running':sweep.advance(17)
+        h=sweep.completed[0]['carrier_history']
+        assert h['samples']==114
+        assert h['actual_x_um']==reference.solver.x_um[ix]
+        for channel,name in enumerate(('gain','absorber')):
+            np.testing.assert_allclose(h[name]['x'],np.arange(114)*reference.solver.config.dt_ps)
+            np.testing.assert_allclose(h[name]['y'],np.array(expected)[:,channel],rtol=0,atol=0)
+            assert h[name]['z_mm']==reference.solver.z_mm[zs[channel]]
+    finally:sweep.close();reference.close()
+
+
+def test_carrier_history_reduction_preserves_extrema_and_wraps_ring():
+    import numpy as np
+    from types import SimpleNamespace
+    from diodesim.beam_sweep import CarrierHistory
+    n=5000
+    solver=SimpleNamespace(config=SimpleNamespace(dt_ps=.1),x_um=np.array([0.]),
+        probe_indices=np.array([0,0,0,0,0,1]),z_mm=np.array([1.,4.75]),
+        carriers=np.array([[.25],[.1]]),probe_traces=np.zeros((13,3,3),np.float32),step_number=0)
+    history=CarrierHistory(solver,n,0)
+    times=np.arange(1,n+1)
+    values=np.column_stack((.5+.4*np.sin(times/11),.5+.4*np.cos(times/7))).astype(np.float32)
+    for start in range(0,n,7):
+        stop=min(n,start+7);indices=np.arange(start,stop)
+        solver.probe_traces[indices%13,0,1:3]=values[start:stop]
+        solver.step_number=stop
+        history.collect(solver,start)
+    h=history.snapshot()
+    assert h['samples']==n+1
+    for channel,name in enumerate(('gain','absorber')):
+        curve=h[name]
+        assert len(curve['x'])<=802
+        assert curve['x'][0]==0 and curve['x'][-1]==500
+        indices=np.rint(np.array(curve['x'][1:])/.1).astype(int)-1
+        np.testing.assert_array_equal(curve['y'][1:],values[indices,channel])
+        assert min(curve['y'])==min(float(history.initial[channel]),float(min(values[:,channel])))
+        assert max(curve['y'])==max(float(history.initial[channel]),float(max(values[:,channel])))

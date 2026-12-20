@@ -567,7 +567,7 @@ The sidebar buttons still control the main run; use the controls on the test pag
 
 1. Define intensity temporal FWHM (ps), Gaussian-envelope1/e² intensity radius
    (µm at a diode-facet reference), horizontal HG order0–3, energy (pJ), explicit
-   conversion W/(µm·a.u.), physical z of the pulse center from the left facet,
+   shared Setup conversion W/(µm·a.u.), physical z of the pulse center from the left facet,
    and initial direction. Negative z lies in the left arm, z>chip length in the
    right arm. Available range follows mirror-derived or legacy arm delays.
 2. Choose independent gain and absorber switches. All three switches unchecked
@@ -639,3 +639,32 @@ on their own final peak with a common unnormalized intensity scale (W/µm); they
 included in sweep JSON. No full per-point field state is retained, so past runs
 cannot be resampled at a different x. Energy diagnostics still integrate the full
 numerical state independently of the profile display window/reduction.
+
+Sweeps also overlay gain-center and absorber-center N histories at the selected
+profile x. Colors match final pulse shapes, N is fixed to0–1, and elapsed ps runs
+from initialization to the final step without peak alignment. The full advancement
+is sampled at finest dt using existing Python/native probes, including initial N;
+bounded streaming extrema reduction avoids retaining an entire long trace per
+run. Curves and actual sampled coordinates are exported with each sweep point.
+
+
+### Shared power-density scale and output units
+
+Setup contains power_density_scale (default1 W/(µm·a.u.)), used by ordinary output
+diagnostics and newly initialized single-pulse tests/sweeps. The test page no longer
+has a separate scale input. At lateral pitch dx in µm, P_W=C*dx*sum_x|E|² and
+E_pJ=dt_ps*sum_t P_W. The vertical mode is already integrated. The output signal
+already includes extraction; no second output-coupler factor is applied.
+
+Snapshots add units, a power object (train/pulse/compressed in W, history in pJ),
+and metrics output_energy_pj, peak_power_w and average_output_power_w. Legacy raw
+train, normalized pulse/compressed and *_au metrics remain available for compatible
+consumers and normalized saved-run comparisons. Energy per window includes every
+pulse, rather than one pulse inferred from the RF count. Local time-probe intensity
+is displayed as W/µm. Spectra/RF/AC/lateral-profile relative normalization remains.
+
+Configs/checkpoints persist the scale; missing values default1. Legacy pulse API
+power_scale inputs are accepted and promoted into the effective test configuration;
+new browser requests use Setup only. Main-run dynamics are unchanged by C; fixed-pJ
+test initialization changes normalized amplitude with C. Calibration and consistent
+carrier/photon energy exchange remain independent physical-model work.

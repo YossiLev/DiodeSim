@@ -10,6 +10,62 @@ from .beam_test import BeamTest, blocks
 from .config import Configuration
 
 
+class CarrierHistory:
+    """Stream every fine-step probe into bounded extrema-preserving time bins."""
+    def __init__(self, solver, steps, x_um):
+        self.dt = solver.config.dt_ps
+        self.steps = steps
+        self.stride = max(1,(steps+399)//400)
+        count = (steps+self.stride-1)//self.stride
+        ix = int(np.argmin(abs(solver.x_um-x_um)))
+        # Reuse the existing native/Python per-step point-probe channel.
+        solver.probe_indices[0] = ix
+        self.z = solver.probe_indices[4:6].copy()  # gain center, absorber center
+        self.z_mm = solver.z_mm[self.z].copy()
+        self.x_um = float(solver.x_um[ix])
+        self.requested_x_um = x_um
+        self.initial = solver.carriers[self.z,ix].copy()
+        self.last = self.initial.copy()
+        self.minimum = np.full((count,2),np.inf)
+        self.maximum = np.full((count,2),-np.inf)
+        self.min_step = np.zeros((count,2),dtype=np.int64)
+        self.max_step = np.zeros((count,2),dtype=np.int64)
+        self.recorded = 0
+
+    def collect(self, solver, start):
+        indices = np.arange(start,solver.step_number)
+        values = solver.probe_traces[indices % len(solver.probe_traces),0,1:3]
+        bins = indices//self.stride
+        for bucket in np.unique(bins):
+            selected = np.flatnonzero(bins==bucket)
+            for channel in range(2):
+                lo = selected[np.argmin(values[selected,channel])]
+                hi = selected[np.argmax(values[selected,channel])]
+                if values[lo,channel] < self.minimum[bucket,channel]:
+                    self.minimum[bucket,channel] = values[lo,channel]
+                    self.min_step[bucket,channel] = indices[lo]+1
+                if values[hi,channel] > self.maximum[bucket,channel]:
+                    self.maximum[bucket,channel] = values[hi,channel]
+                    self.max_step[bucket,channel] = indices[hi]+1
+        if len(values):
+            self.last = values[-1].copy()
+            self.recorded += len(values)
+
+    def snapshot(self):
+        result = {'requested_x_um':self.requested_x_um,'actual_x_um':self.x_um,
+                  'dt_ps':self.dt,'samples':self.recorded+1}
+        for channel,name in enumerate(('gain','absorber')):
+            points = {0:float(self.initial[channel]),self.recorded:float(self.last[channel])}
+            for bucket in range(len(self.minimum)):
+                if np.isfinite(self.minimum[bucket,channel]):
+                    points[int(self.min_step[bucket,channel])] = float(self.minimum[bucket,channel])
+                    points[int(self.max_step[bucket,channel])] = float(self.maximum[bucket,channel])
+            chosen = sorted(points)
+            result[name] = {'x':[i*self.dt for i in chosen],
+                            'y':[points[i] for i in chosen],'z_mm':float(self.z_mm[channel])}
+        return result
+
+
 def final_observation(solver, scale, x_um, window_ps):
     """Energy plus a bounded, peak-centered final lineout on an unchanged scale."""
     c = solver.config
@@ -57,7 +113,9 @@ class PulseSweep:
             pulse['energy_pj'] = value
         else:
             config = config.changed(**{parameter:value})
-        return BeamTest(config, pulse, self.directory)
+        bench = BeamTest(config, pulse, self.directory)
+        self.carrier_history = CarrierHistory(bench.solver,self.plan['steps'],self.plan.get('profile_x_um',0))
+        return bench
 
     def state(self):
         index = len(self.completed)
@@ -78,7 +136,9 @@ class PulseSweep:
                 self.started = time.monotonic()
             b = self.current
             s, c = b.solver, b.solver.config
-            s.advance(min(batch, self.plan['steps'] - s.step_number))
+            start = s.step_number
+            s.advance(min(batch, len(s.probe_traces), self.plan['steps'] - start))
+            self.carrier_history.collect(s,start)
             if s.step_number < self.plan['steps']:
                 return
             energy, profile = final_observation(s,b.scale,self.plan.get('profile_x_um',0),
@@ -87,7 +147,8 @@ class PulseSweep:
                 'dt_ps': c.dt_ps, 'elapsed_ps': s.step_number*c.dt_ps,
                 'initial_energy_pj': b.energy, 'energy_pj': energy,
                 'energy_ratio': energy/b.energy, 'seconds': time.monotonic()-self.started,
-                'warnings': list(b.warnings),'profile':profile})
+                'warnings': list(b.warnings),'profile':profile,
+                'carrier_history':self.carrier_history.snapshot()})
         except Exception as exc:
             self.completed.append({'value': value, 'status': 'failed', 'error': str(exc)})
         if len(self.completed) > index:

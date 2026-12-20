@@ -38,6 +38,7 @@ class Configuration:
     gain_current_a: float = 5.0
     absorber_bias_v: float = 4.8
     output_fraction: float = 0.9
+    power_density_scale: float = 1.0
     nx: int = 32
     nz: int = 40
     temporal_substeps: int = 1
@@ -169,6 +170,9 @@ class Configuration:
         if "optics_geometry" in data:
             data["optics_geometry"] = validate_geometry(data["optics_geometry"])
         cfg = cls(**data)
+        if (isinstance(cfg.power_density_scale,bool) or not isinstance(cfg.power_density_scale,(int,float))
+                or not math.isfinite(cfg.power_density_scale) or not 1e-15 <= cfg.power_density_scale <= 1e15):
+            raise ValueError('power_density_scale must be between 1e-15 and 1e15 W/(µm·a.u.)')
         if not isinstance(cfg.temporal_filter_enabled, bool):
             raise ValueError("temporal_filter_enabled must be boolean")
         for name, value in cfg.to_dict().items():

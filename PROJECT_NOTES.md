@@ -2368,3 +2368,155 @@ Activation: restart server and hard-refresh; no C rebuild. User server/runs were
 not restarted or mutated. Next: user inspect gain-saturation sweep. Width/chirp
 metrics and arbitrary post-run x resampling remain future scope; calibration and
 finite spatial/FIR energy limitations remain unchanged.
+
+## Absorber leading-edge bleaching explanation/check — 2026-12-20
+
+User asks whether current absorber equations actually remove leading pulse edge
+and transmit later parts more strongly, since effect is not obvious in test bench.
+Reviewed Python _advance_python and native coefficient mapping/diode_row: yes,
+shared I=|E+|²+|E−|², dN/dt=I/Sa*(1−N)−N/taua; N0=0, N1 transparent, material
+g=−q0*(1−Nmid), field exp(g*dz/2) with alpha phase. Frozen-I analytic update,
+Ninf=(I/Sa)/(1/taua+I/Sa), exponential relaxation, mean old/new population for g.
+This is history-dependent bleaching, not just instantaneous intensity loss.
+Default b=V/4.8, q0=1.2*b/mm, taua=20/b²ps, Sa=2 normalized-intensity*ps.
+Recovery can restore absorption in the weak late tail; pronounced asymmetric
+leading-edge loss requires enough fluence and recovery not much faster than pulse.
+
+Independent numerical check (no live runs touched): nx64,nz120,K5, delay-only,
+absorber_left, alpha_absorber0, 10psFWHM/60µm radius, initialz−5mm rightward,
+scale1W/(µm·a.u.), absorber ON, gain/passive OFF. Advanced1000fine steps in10step
+batches to observe peakN. Requested pJ → finalE/initialE, max observed absorberN:
+1→0.549264,0.004194;100→0.592312,0.332332;
+300→0.667153,0.664351;1000→0.807218,0.913268.
+At1pJ essentially linear absorption exp(−1.2*0.5)=0.548812; bleaching too small
+for strong pulse asymmetry. At higher input numerical energies substantial
+bleaching is present. These are chosen numerical-test settings, not measured lab
+saturation energies; field-to-pJ/saturation/carrier-photon calibration remains open.
+
+No code changes. Suggested demonstration: absorber-only with passive/gain off,
+delay-only arms to remove optical reshaping/dispersion, 4.8V, 10ps/60µm, energy
+scan1..1000pJ at scale1, inspect during passage; slower recovery can expose memory.
+Frozen unfolded-position plots are not detector arrival-time traces, so leading
+edge may be on the opposite visual side. Existing peak alignment can hide timing
+shifts but does not normalize shapes. Next if needed: fixed-plane temporal
+transmission trace for directly comparing leading/trailing arrival-time loss.
+
+## Sweep overlays of gain/absorber center carrier histories — 2026-12-20
+
+User clarified actual cavity has two pulses meeting roughly in absorber, and
+requested two additional test-bench multi-run charts: absorber N(t) at absorber
+z center and gain N(t) at gain z center, both at selected x, matching pulse overlays.
+Implemented in single-pulse sweep section. This request did not authorize adding
+a two-pulse initializer; the test still starts one pulse, explicitly noted in UI.
+
+- New CarrierHistory uses existing native/Python probe recording (no C/ABI changes).
+  For each fresh sweep pulse, set first probe x to nearest profile_x_um, reuse
+  existing section-center z indices (correct for both orientations). Initial N
+  recorded at t0; every completed fine step consumed from float32 probe ring.
+  Sweep batch bounded by ring length to avoid losing samples before consumption.
+- Stream time bins over the known requested step count (<=400bins); retain each
+  channel's minima/maxima and their actual sample times, initial/final points.
+  Memory is O(400), not proportional to step count/round trips; exported curves
+  <=802points/channel preserve extrema from every recorded fine-step sample,
+  including recovery across multiple RTs. No per-fine-step Python solver calls.
+- Each result carrier_history includes gain/absorber x/y curves, actual z centers,
+  requested/actual x, dt and total fine-step sample count including initial state.
+  Color matches each result's final pulse profile/legend. Fixed N0–1 axes and
+  common elapsed-time origin t0, with no peak alignment. Histories cover full
+  advancement regardless of pulse profile display window. Caption reports exact
+  represented positions. Existing sweep JSON includes histories automatically.
+- Prior completed sweeps need rerunning. No main simulation/individual test changes.
+  README/HOW_TO_RUN updated with time-axis and sampling semantics.
+
+Verification:34 sweep numerical/validation tests pass, including four new backend
+×orientation tests comparing every recorded point to independent one-fine-step
+carrier samples at selected x (exact float32 agreement), correct sample count/time
+and z. Streaming synthetic5000step/13slot ring wrap test checks extrema, bounded
+output, endpoints and exact sampled values. Existing energy/profile/sweep tests
+remain passing. Isolated API sweep test checks histories start0 and end at exact
+elapsed ps with steps+1samples. Node controls, JS syntax and whitespace checks pass.
+
+Isolated headless browser main/optics/movie/sweep workflows pass, no JS exceptions;
+history records and caption checked, narrow/+30% overflow checks pass. Screenshot
+/tmp/diodesim-sweep-carriers-browser.png inspected: two correctly labeled N charts,
+shared colors, time and N axes, matching pulse legend; all-off demo curves overlap
+as expected. Logs /tmp/diodesim-movie-20261210-fotimqsb.
+
+Activation: restart Python server and hard-refresh, then rerun sweep. No C rebuild.
+Live server/runs untouched. Next: absorber-only energy sweep to see bleaching and
+recovery; multi-pulse initialization remains separate future work. Physical N/pJ
+calibration and energy-conservation limitations remain unchanged.
+
+Additional user-provided rough experimental energy budget (preceding discussion):
+OC extracts~90%, measured pulse~300pJ (measurement plane not yet established).
+If at OC, incident~333pJ and remaining~33pJ. Two gain+two absorber passages between
+extractions require G1*G2*Ta1*Ta2*Tother≈10. User guesses per gain×10, per absorber÷3,
+giving11.11 before other losses; consistent with Tother≈0.9. Equal passes/no other
+losses instead require gain≈9.49 for Ta=1/3. Actual passes may differ in energy,
+saturation and collision history; these constrain operating products, not calibrated
+unsaturated coefficients. No numerical parameters were changed from these estimates.
+
+## Shared Setup scale and physical-conversion output units — 2026-12-20
+
+After discussing unit conventions, user authorized moving test pulse power-density
+scale into Setup(default1) and converting cavity overview/output diagnostics.
+Implemented Configuration.power_density_scale in W/(µm·a.u.), finite positive
+1e−15..1e15. Added one editable material Setup control, removed test-specific input.
+Each new test/sweep reads the captured Setup config; test page reports active scale.
+Legacy pulse API power_scale is still accepted and promoted into effective test
+Configuration for backward compatibility. New UI no longer sends that override.
+
+Conversion: vertically integrated lateral density=C|E|² W/µm; output power=
+C*dx_um*sum_x|Eout|² W; energy_pJ=dt_ps*sum_t P_W. No vertical height factor and no
+second output-coupler extraction factor. Source is already extracted output.
+
+Completed:
+- Snapshots add units metadata, power namespace with physical train/strongest pulse/
+  compressed pulse curves in W and RT energy history in pJ. Metrics add
+  output_energy_pj, peak_power_w, average_output_power_w. Full-resolution samples
+  determine metrics before any chart reduction. Compression curves share absolute
+  power scale, rather than normalizing peaks independently.
+- Existing raw train, normalized pulse/compressed and *_au metrics remain exported
+  for backward-compatible consumers/saved normalized pulse comparisons. Normalized
+  spectra/RF/AC/lateral profiles and inside-diode maps/phase conventions unchanged.
+- Main overview temporal/energy charts and output compression use new physical
+  payloads. Metric explicitly labeled Output energy / round trip, pJ, all output
+  pulses combined. Two300pJ pulses mean600pJ/RT. Main sweep energy chart/table uses
+  pJ, with old saved records converted using config scale(default1). Local time
+  probe beam traces use W/µm; gain/absorber N retain fixed0–1 right axes.
+- Scale persists through config/checkpoint using existing serialization. Old files
+  missing the field default1. No native arrays/ABI/schema changes. Ordinary
+  propagation/carriers/RNG remain exactly unchanged by readout scale. For fixed-pJ
+  NEW test initialization, normalized amplitude intentionally depends on C.
+- Main scale applies through Start new run, not the six-parameter Continue update.
+  New test creation/sweep reads current Setup directly. Changing C later changes
+  physical interpretation of tuned normalized saturation scales; keep it fixed.
+- README/MODEL/HOW_TO_RUN document equations, reference planes, multiple-pulse RT
+  energy, shared scale and calibration limitations. Updated sidebar wording.
+
+Verification so far:
+-72 targeted numerical cases pass (new10 power-unit tests +28 individual pulse+
+  34 sweep). Includes exact600pJ two-pulse output, dx once, no double extraction,
+  power/mean-power/RT-history values, equal physical compression at GDD0, validation,
+  Setup-driven fixed-pJ initialization, old-config default and checkpoint scale.
+  Both Python/C prove different C leaves fields/carriers/output arrays/RNG identical,
+  while physical readouts scale proportionally.
+- Node controls/editor/progress tests, JS syntax and whitespace checks pass.
+- Isolated browser main/optics/movie/sweep flows pass, no JS errors: main config C2.5
+  gives energy_pJ/energy_au2.5, pJ metric label; test uses current Setup C4 without
+  main reset and has no old scale input. Existing mobile/+30% layout passes.
+  Logs /tmp/diodesim-movie-20261210-0z022ax2.
+
+Activation: restart Python server and hard-refresh browser. No C rebuild. Existing
+checkpoints load with their saved C(default1 for older files). Live user server/
+runs were not changed. Full regression result follows below.
+
+Outstanding: experimental C calibration and consistent carrier–photon energy
+exchange still remain; setting unit labels/tuning saturation does not establish
+those. Individual pulse energy segmentation is not implemented; the main metric
+continues to sum output over the full latest cavity window. Average output power
+is exported as a metric but no additional UI card was added.
+
+Final full regression: **216 passed in110.23s**, DIODESIM_THREADS=2, isolated local
+socket permission. No unresolved failures. No further numerical changes after
+this run; only this completion record was appended.

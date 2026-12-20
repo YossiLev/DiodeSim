@@ -310,5 +310,11 @@ def test_single_pulse_sweep_isolated_results_stop_and_validation(service):
     profiles=[r['profile'] for r in energies['completed']]
     assert all(len(p['x'])==len(p['y']) and 0 in p['x'] for p in profiles)
     assert max(profiles[2]['y'])/max(profiles[0]['y'])==pytest.approx(3)
+    for point in energies['completed']:
+        h=point['carrier_history']
+        assert h['samples']==point['steps']+1
+        for name in ('gain','absorber'):
+            assert h[name]['x'][0]==0
+            assert h[name]['x'][-1]==pytest.approx(point['elapsed_ps'])
     assert service('/api/test/state')['snapshot']==single
     assert service('/api/state')['snapshot']==before
