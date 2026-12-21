@@ -58,6 +58,7 @@ def run_worker(commands, events, config, directory, recording_directory=None):
     status, target = "paused", 0
     m2, compression = False, 0.0
     last_publish = 0.0
+    graphics_interval, graphics_start_roundtrip = 1, 0
     recording = None
     record_pending = False
     timing = RoundtripTiming(solver.step_number, solver.config.roundtrip_steps)
@@ -86,6 +87,7 @@ def run_worker(commands, events, config, directory, recording_directory=None):
 
     def handle(message):
         nonlocal solver, status, target, m2, compression, recording, record_pending, timing
+        nonlocal graphics_interval, graphics_start_roundtrip
         ident, action, payload = message
         try:
             result = {}
@@ -118,9 +120,14 @@ def run_worker(commands, events, config, directory, recording_directory=None):
                 amount = payload["roundtrips"]
                 if isinstance(amount, bool) or not isinstance(amount, int) or not 1 <= amount <= 10000:
                     raise ValueError("Round-trip increment must be an integer from 1 to 10,000")
+                interval = payload.get("graphics_interval", 1)
+                if isinstance(interval, bool) or not isinstance(interval, int) or not 1 <= interval <= 100:
+                    raise ValueError("Graphics update interval must be an integer from 1 to 100")
                 if "updates" in payload:
                     result = solver.update_parameters(payload["updates"])
-                target = solver.step_number + amount*solver.config.roundtrip_steps
+                n = solver.config.roundtrip_steps
+                graphics_interval, graphics_start_roundtrip = interval, solver.step_number//n
+                target = solver.step_number + amount*n
                 status = "running"
             elif action == "pause":
                 if record_pending:
@@ -234,8 +241,11 @@ def run_worker(commands, events, config, directory, recording_directory=None):
                     elif solver.step_number >= target:
                         status = "paused"
                     at_boundary = solver.step_number % n == 0
-                    if at_boundary or status == "paused":
+                    if status == "paused":
                         publish(graphics=True)
+                    elif at_boundary:
+                        elapsed_roundtrips = solver.step_number//n - graphics_start_roundtrip
+                        publish(graphics=record_pending or elapsed_roundtrips % graphics_interval == 0)
                     elif time.monotonic()-last_publish > 2.0:
                         publish()
                 except Exception as exc:

@@ -374,6 +374,7 @@ function drawAll(){
 function renderProgress(){
   showContinueChanges();
   const p=state?.progress||state?.snapshot;if(!p)return;
+  $("metric-rt").textContent=p.roundtrip;
   $("sidebar-roundtrip").textContent=fmt(p.fractional_roundtrip,3);
   const timing=state.roundtrip_timing;
   $("sidebar-timing").textContent=timing?`${fmt(timing.seconds,2)} s · ${fmt(timing.seconds/20,3)} s / RT average`:"Waiting for 20 round trips";
@@ -381,7 +382,7 @@ function renderProgress(){
   $("run-status").textContent=state.status;$("run-position").textContent=`RT ${fmt(p.fractional_roundtrip,3)} · ${fmt(p.time_ns,3)} ns`;
   $("run-target").textContent=state.status==="running"?`Automatic pause at RT ${fmt(state.target_roundtrip,0)} · Pause requests next round-trip boundary`:"Paused state is preserved. Continue advances the requested additional round trips.";
   $("progress").value=state.status==="running"?p.fractional_roundtrip/Math.max(state.target_roundtrip,1):(p.step>0?1:0);
-  for(const id of ["new-run","continue","checkpoint","load-checkpoint","import-checkpoint","apply-probes"] )$(id).disabled=["running","recording"].includes(state.status)||busy;
+  for(const id of ["new-run","continue","graphics-interval","checkpoint","load-checkpoint","import-checkpoint","apply-probes"] )$(id).disabled=["running","recording"].includes(state.status)||busy;
   $("pause").disabled=state.status!=="running"||busy;
   $("analyze").disabled=["running","recording"].includes(state.status)||busy;
   $("export-traces").disabled=["running","recording"].includes(state.status)||busy;
@@ -404,9 +405,9 @@ function render(){
     ? `0–1 GHz · ${s.rf.windows}/${s.rf.max_windows||100} completed round trips · ${fmt(s.rf.duration_ns,2)} ns record · ${fmt(s.rf.resolution_mhz,2)} MHz bin spacing · ${fmt(s.rf.samples_per_bin,0)} samples/bin · Hann window. Record ends at RT ${s.rf.end_roundtrip}.`
     : "0–1 GHz · waiting for completed round trips and full analysis; collecting up to 100 round trips.";
   $("diagnostics-status").textContent=analysis?.deferred
-    ? `Graphs update at completed round trips; intermediate updates carry only round-trip/time numbers. Spectra, autocorrelation and compression ${analysis.step==null?"have not been computed":`are from RT ${fmt(analysis.roundtrip,3)}`}. They refresh automatically when the run pauses.`
+    ? `Plots refresh at the selected round-trip interval and on pause. Spectra, autocorrelation and compression ${analysis.step==null?"have not been computed":`are from RT ${fmt(analysis.roundtrip,3)}`}. They refresh automatically when the run pauses.`
     : `Full temporal diagnostics computed at RT ${fmt(analysis?.roundtrip ?? s.fractional_roundtrip,3)}. Repeated views reuse the cached analysis.`;
-  $("metric-rt").textContent=s.roundtrip;$("metric-energy").textContent=fmt(m.output_energy_pj)+" pJ";$("metric-width").textContent=fmt(m.fwhm_ps,2);$("metric-peaks").textContent=m.peaks_above_30_percent;
+  $("metric-energy").textContent=fmt(m.output_energy_pj)+" pJ";$("metric-width").textContent=fmt(m.fwhm_ps,2);$("metric-peaks").textContent=m.peaks_above_30_percent;
   $("model-notice").textContent=`Uncalibrated numerical prototype. ${c.arm_mode==="delay_only"?"DELAY-ONLY ARM TEST: dispersion, filtering, spatial maps and mirror loss bypassed. ":""}Δt ${fmt(d.dt_ps,4)} ps; ${c.nz} × ${c.nx} diode cells. ${(c.temporal_substeps||1)>1?`EXPERIMENTAL SECTION DELAYS: ${c.temporal_substeps} temporal samples per section; compare finer material grids. `:""} ${d.dt_ps>.1?"Coarse grid: unsuitable for resolving a 1 ps pulse accurately. ":"Resolution still requires convergence checks. "}No coherent carrier grating, material-polarization dynamics, or carrier diffusion yet. Powers and saturation scales are normalized.`;
   $("model-notice").classList.toggle("warning",d.dt_ps>.1);
   const chip=$("chip-order");chip.replaceChildren();for(const key of c.orientation==="absorber_right"?["gain","absorber"]:["absorber","gain"]){const n=document.createElement("span");n.className=key;n.textContent=key==="gain"?`Gain · ${c.gain_length_mm} mm`:`SA · ${c.absorber_length_mm} mm`;chip.append(n);}
@@ -446,6 +447,11 @@ async function refreshRuns(){
 async function action(fn){if(busy)return;busy=true;render();try{await fn();await refreshState();}catch(e){message(e.message,true);}finally{busy=false;render();}}
 function bind(id,fn){$(id).addEventListener("click",()=>action(fn));}
 function increment(){const value=Number($("increment").value);if(!Number.isInteger(value)||value<1||value>10000)throw new Error("Enter a round-trip increment from 1 to 10,000");return value;}
+function graphicsInterval(){
+  const value=Number($("graphics-interval").value);
+  if(!Number.isInteger(value)||value<1||value>100)throw new Error("Enter a graphics update interval from 1 to 100 round trips");
+  return value;
+}
 function readDraft(){const result={...draft};for(const n of document.querySelectorAll("[data-config]")){if(!n.value.trim())throw new Error("Fill every numerical configuration field");result[n.dataset.config]=Number(n.value);}return result;}
 function showEstimate(d){$("grid-estimate").textContent=`Δt = ${fmt(d.dt_ps,5)} ps · Δz = ${fmt(d.dz_um,3)} μm · ${d.temporal_substeps||1} time samples / section\n${d.gain_cells} gain + ${d.absorber_cells} absorber cells\n${d.roundtrip_steps.toLocaleString()} samples / round trip\nApproximate main state: ${fmt(d.estimated_state_mb,1)} MB (workspace adds overhead)`;}
 function selectedRun(){const id=$("saved-runs").value;if(!id)throw new Error("Save or import a checkpoint first");return id;}
@@ -474,9 +480,16 @@ globalThis.applyOpticsToSimulationDraft=async function(optics, keepTemporal) {
 };
 async function analyze(){await api("/api/analyze",{m2:$("m2").checked,compression_gdd_ps2:Number($("compressor").value)});}
 
-bind("new-run",async()=>{const roundtrips=increment();const v=await api("/api/validate",{config:readDraft()});await api("/api/reset",{config:v.config});fixedMapPeak=null;await api("/api/advance",{roundtrips});message("New numerical run started from noise.");});
+bind("new-run",async()=>{
+  const roundtrips=increment(), graphics_interval=graphicsInterval();
+  const v=await api("/api/validate",{config:readDraft()});
+  await api("/api/reset",{config:v.config});
+  fixedMapPeak=null;
+  await api("/api/advance",{roundtrips,graphics_interval});
+  message("New numerical run started from noise.");
+});
 bind("continue",async()=>{
-  const result=await api("/api/advance",{roundtrips:increment(),updates:continueUpdates()});
+  const result=await api("/api/advance",{roundtrips:increment(),graphics_interval:graphicsInterval(),updates:continueUpdates()});
   const changed=Object.keys(result.updated||{});
   let text=changed.length?"Continuing with updated "+changed.map(key=>continuableParameters[key]).join(", ")+"; fields, carriers and random streams are preserved.":"Continuing the existing state and random streams.";
   if(result.filter_history_padded_samples)text+=` The larger GDD filter needs ${result.filter_history_padded_samples} older samples (${fmt(result.filter_history_padding_ps,3)} ps) that were not retained; only that history prefix is zero-filled, so expect a brief filter transient.`;

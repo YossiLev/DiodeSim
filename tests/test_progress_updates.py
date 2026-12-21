@@ -1,4 +1,4 @@
-"""Only scalar messages inside a roundtrip, graph frames at every boundary."""
+"""Scalar progress at every boundary and graph frames on the requested cadence."""
 import json
 import queue
 from types import SimpleNamespace
@@ -10,8 +10,8 @@ from diodesim import worker
 
 
 @pytest.mark.parametrize("native", [False, True])
-@pytest.mark.parametrize("roundtrips", [2, 21])
-def test_no_snapshot_work_or_graph_data_inside_roundtrip(monkeypatch, tmp_path, native, roundtrips):
+@pytest.mark.parametrize("roundtrips, interval", [(2, None), (21, 1), (21, 5), (2, 100)])
+def test_roundtrip_progress_and_graphics_cadence(monkeypatch, tmp_path, native, roundtrips, interval):
     commands = queue.Queue()
     sent, snapshots = [], []
     c = Configuration.from_dict({"nx": 16, "nz": 20})
@@ -43,13 +43,24 @@ def test_no_snapshot_work_or_graph_data_inside_roundtrip(monkeypatch, tmp_path, 
             sent.append(event)
             if event.get("status") == "paused":
                 if event["progress"]["step"] == 0:
-                    commands.put(("start", "advance", {"roundtrips": roundtrips}))
+                    payload = {"roundtrips": roundtrips}
+                    if interval is not None:
+                        payload["graphics_interval"] = interval
+                    commands.put(("start", "advance", payload))
                 else:
                     commands.put(("stop", "shutdown", {}))
 
     monkeypatch.setattr(worker, "TravelingWaveSolver", Solver)
     worker.run_worker(commands, Events(), c.to_dict(), tmp_path)
-    assert snapshots == [i*c.roundtrip_steps for i in range(roundtrips+1)]
+    graph_roundtrips = [*range(0, roundtrips, interval or 1), roundtrips]
+    assert snapshots == [i*c.roundtrip_steps for i in graph_roundtrips]
+    boundary_updates = [
+        event for event in sent
+        if event["kind"] in ("state", "progress")
+        and event["progress"]["step"] > 0
+        and event["progress"]["step"] % c.roundtrip_steps == 0
+    ]
+    assert [event["progress"]["roundtrip"] for event in boundary_updates] == list(range(1, roundtrips+1))
     updates = [e for e in sent if e["kind"] == "progress"]
     assert len(updates) > 2
     for event in updates:
@@ -58,7 +69,6 @@ def test_no_snapshot_work_or_graph_data_inside_roundtrip(monkeypatch, tmp_path, 
         assert event["progress"]["time_ns"] == pytest.approx(event["progress"]["step"]*c.dt_ps/1000)
     graphs = [e for e in sent if "snapshot" in e]
     assert graphs[-1]["status"] == "paused"
-    assert graphs[1]["status"] == "running"
 
     timing = graphs[-1]["roundtrip_timing"]
     if roundtrips < 20:
@@ -66,6 +76,7 @@ def test_no_snapshot_work_or_graph_data_inside_roundtrip(monkeypatch, tmp_path, 
     else:
         assert timing["seconds"] > 0
         assert (timing["start_roundtrip"], timing["end_roundtrip"]) == (0, 20)
+        assert boundary_updates[19]["roundtrip_timing"] == timing
 
 
 def test_timing_blocks_and_partial_resume():

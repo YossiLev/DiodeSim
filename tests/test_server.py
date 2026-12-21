@@ -92,15 +92,20 @@ def test_api_rejects_invalid_config_without_replacing_state(service):
 
 def test_manual_pause_stops_at_roundtrip_boundary(service):
     service("/api/reset", {"config": Configuration.from_dict({"nx": 16, "nz": 20}).to_dict()})
-    service("/api/advance", {"roundtrips": 100})
+    for interval in (0, 101, 1.5, True):
+        with pytest.raises(urllib.error.HTTPError) as error:
+            service("/api/advance", {"roundtrips": 100, "graphics_interval": interval})
+        assert error.value.code == 400
+    service("/api/advance", {"roundtrips": 100, "graphics_interval": 100})
     live = service("/api/state")
     assert live["status"] == "running"
     # Cached graphics stay at the last boundary; separate scalar progress is live.
-    assert live["snapshot"]["step"] % live["snapshot"]["derived"]["roundtrip_steps"] == 0
+    assert live["snapshot"]["step"] == 0
     assert live["progress"]["step"] >= live["snapshot"]["step"]
     service("/api/pause", {})
     state = wait_for(service, "/api/state", lambda s: s["status"] == "paused")
     snap = state["snapshot"]
+    assert snap["step"] == state["progress"]["step"]
     assert snap["step"] % snap["derived"]["roundtrip_steps"] == 0
     assert snap["roundtrip"] < 100
     assert snap["analysis"]["current"]

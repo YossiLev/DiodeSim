@@ -2520,3 +2520,23 @@ is exported as a metric but no additional UI card was added.
 Final full regression: **216 passed in110.23s**, DIODESIM_THREADS=2, isolated local
 socket permission. No unresolved failures. No further numerical changes after
 this run; only this completion record was appended.
+
+## Cavity overview chart width — 2026-12-20
+
+Full round-trip output now spans the Cavity overview grid using the existing
+wide card class. The other cards use the standard responsive columns.
+Verified the markup and grid rule and ran the client progress checks. No new
+issues identified. Refresh the browser to see the layout.
+
+## Cavity overview graphics update interval — 2026-12-20
+
+Added Round trips per graphics update next to the run length. It accepts
+integers from 1 to 100, defaults to 1, and applies on Start or Continue.
+The worker builds a graph snapshot at that interval and always publishes a
+full snapshot on manual pause or completion. Every round-trip boundary still
+publishes counts, simulation time, and the latest calculation timing statistics.
+The completed-round-trip tile now reads the live progress payload.
+
+Verification passed 21 worker and HTTP tests plus all existing Node checks.
+No outstanding issues identified. Restart the Python server and refresh the
+browser to activate the change.

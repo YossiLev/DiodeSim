@@ -14,12 +14,12 @@ elements.set("tab-icon", {
 });
 const paths = [];
 let draws = 0;
-const first = {step:0, fractional_roundtrip:0, time_ns:0};
-const last = {step:100, fractional_roundtrip:1, time_ns:4.65};
+const first = {step:0, roundtrip:0, fractional_roundtrip:0, time_ns:0};
+const last = {step:200, roundtrip:2, fractional_roundtrip:2, time_ns:9.3};
 const responses = [
-  {status:"running", snapshot_revision:"a", snapshot:first, progress:first, target_roundtrip:1},
-  {status:"running", snapshot_revision:"a", progress:{step:64, fractional_roundtrip:.64, time_ns:3}, target_roundtrip:1},
-  {status:"paused", snapshot_revision:"b", snapshot:last, progress:last, target_roundtrip:1, roundtrip_timing:{seconds:12.5,start_roundtrip:0,end_roundtrip:20}}
+  {status:"running", snapshot_revision:"a", snapshot:first, progress:first, target_roundtrip:2},
+  {status:"running", snapshot_revision:"a", progress:{step:164, roundtrip:1, fractional_roundtrip:1.64, time_ns:7.65}, target_roundtrip:2},
+  {status:"paused", snapshot_revision:"b", snapshot:last, progress:last, target_roundtrip:2, roundtrip_timing:{seconds:12.5,start_roundtrip:0,end_roundtrip:20}}
 ];
 const context = vm.createContext({
   api:async path => {paths.push(path);return responses.shift();},
@@ -45,16 +45,17 @@ vm.runInContext("let state, studyState; let busy=false;"+
   assert.equal(draws, 1, "Numeric update must not redraw graphs");
   assert.equal(rootAttributes.has("data-calculating"), true);
   assert.equal(vm.runInContext("state.snapshot.step", context), 0);
-  assert.equal(vm.runInContext("state.progress.step", context), 64);
-  assert.match(elements.get("run-position").textContent, /RT 0.64.*3 ns/);
+  assert.equal(vm.runInContext("state.progress.step", context), 164);
+  assert.equal(elements.get("metric-rt").textContent, 1);
+  assert.match(elements.get("run-position").textContent, /RT 1.64.*7.65 ns/);
   await vm.runInContext("refreshState()", context);
   assert.equal(draws, 2, "Final snapshot must redraw graphs");
-  assert.equal(elements.get("sidebar-roundtrip").textContent, "1");
+  assert.equal(elements.get("sidebar-roundtrip").textContent, "2");
   assert.equal(elements.get("sidebar-timing").textContent, "12.5 s · 0.625 s / RT average");
   assert.match(elements.get("sidebar-timing-range").textContent, /RT 0–20/);
   assert.equal(rootAttributes.has("data-calculating"), false);
   assert.deepEqual(iconChanges, ["/favicon-calculating.svg", "/favicon.svg"]);
-  assert.equal(vm.runInContext("state.snapshot.step", context), 100);
+  assert.equal(vm.runInContext("state.snapshot.step", context), 200);
   for (const [status, active] of [["running", true], ["pausing", true], ["paused", false], ["complete", false]]) {
     vm.runInContext(`studyState = {status: ${JSON.stringify(status)}}; renderCalculationStatus()`, context);
     assert.equal(rootAttributes.has("data-calculating"), active, `Sweep status: ${status}`);
