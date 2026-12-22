@@ -2552,3 +2552,22 @@ and parameter-to-Experiment-setup field table. Typeset with LaTeX and scalable
 fonts. Rendered and visually inspected all three pages; equations/table fit and
 are readable. No simulation code, configuration or running server changed.
 No outstanding work for this export.
+
+## Single-pulse sweep overlay controls — 2026-12-22
+
+Added independent alignment and vertical-scale selectors to the final pulse
+chart. The defaults center the peaks at zero and use the shared physical
+power-density scale. Common time plots the sampled output peak locations on
+the same cavity axis, with a shared seam reference. Match tops normalizes each
+positive peak to one. Both selectors work on completed sweep data.
+
+The dashed original uses the stored input lineout from the first successful
+sweep point at the same lateral sample and time window. Its peak is placed at
+the mean displayed output peak time. For initial-energy sweeps the legend
+identifies the reference energy. The sweep API and JSON export now include this
+original profile and the cavity period used for alignment.
+
+Verification covered both solver backends (62 tests), all Node checks, and an
+isolated Chrome workflow with the overlay, both selectors, and responsive layout.
+No outstanding issues identified. Restart the Python server, refresh the browser,
+and start a sweep to capture the input profile.

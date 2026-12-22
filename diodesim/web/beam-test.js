@@ -5,6 +5,8 @@
   const sweepLabels={absorber_bias_v:"Absorber reverse bias (V)",gain_current_a:"Gain current (A)",
     grating_gdd_ps2:"Grating GDD (ps²)",output_fraction:"Output extracted power fraction",
     initial_energy_pj:"Initial pulse energy (pJ)"};
+  const profileColor=i=>`hsl(${(i*137.508)%360},65%,38%)`;
+  const initialColor="#253647";
   function shown(){return !$("beamtest").hidden;}
   function controls(){
     const running=status==="running";
@@ -70,6 +72,7 @@
     profile_x_um:read("test-sweep-profile-x"),profile_window_ps:read("test-sweep-profile-window")}));
   $("test-sweep-stop").onclick=()=>run(()=>api("/api/test/sweep/stop",{}));
   $("test-sweep-export").onclick=()=>download("diodesim-pulse-sweep.json",sweep);
+  for(const id of ["test-sweep-profile-alignment","test-sweep-profile-scale"])$(id).onchange=redraw;
   for(const id of ["test-gain","test-absorber","test-passive"])$(id).onchange=controls;
   $("test-lineout").onclick=()=>run(lineout);
   $("test-view").onchange=()=>{if(snapshot&&status!=="running")run(lineout);};
@@ -77,15 +80,76 @@
   $("test-shift").onchange=()=>{if(snapshot&&status!=="running")run(lineout);};
   $("test-align").onclick=()=>run(async()=>{$("test-shift").value=snapshot.peak_shift_ps;await lineout();});
   $("test-shift-reset").onclick=()=>run(async()=>{$("test-shift").value=0;await lineout();});
+  function drawSweepProfiles(profiles){
+    const alignTime=$("test-sweep-profile-alignment").value==="time";
+    const matchTops=$("test-sweep-profile-scale").value==="tops";
+    const origin=profiles[0]?.profile.peak_time_ps??0;
+    const outputTops=[];
+    function displayCurve(profile, shift, color, dashed=false){
+      const peak=Math.max(0,...profile.y);
+      return {
+        x:profile.x.map(x=>x+shift),
+        y:matchTops&&peak>0?profile.y.map(y=>y/peak):profile.y,
+        color,dashed,points:profile.x.length===1
+      };
+    }
+    const curves=profiles.map(({profile},i)=>{
+      let peakTime=0;
+      if(alignTime){
+        peakTime=profile.peak_time_ps;
+        const period=profile.roundtrip_ps;
+        // Use the nearest copy on the shared cavity axis at the round-trip seam.
+        if(period>0)peakTime-=Math.round((peakTime-origin)/period)*period;
+      }
+      if(profile.y.some(y=>y>0))outputTops.push(peakTime);
+      return displayCurve(profile,peakTime,profileColor(i));
+    });
+    const initial=sweep.initial_profile;
+    if(initial&&profiles.length){
+      const meanTop=outputTops.length?outputTops.reduce((sum,t)=>sum+t,0)/outputTops.length:(alignTime?origin:0);
+      curves.push(displayCurve(initial,meanTop,initialColor,true));
+    }
+    const timeTicks=(min,max,width)=>{
+      const count=Math.max(2,Math.min(5,Math.floor(width/100)));
+      return Array.from({length:count},(_,i)=>{
+        const value=min+(max-min)*(i+.5)/count;
+        return {value,label:fmt(value,2)};
+      });
+    };
+    chart("test-sweep-profiles",curves,
+      alignTime?"Common cavity travel time (ps)":"Time from pulse peak (ps)",
+      matchTops?"Relative power density (peak = 1)":"Power density (W/μm)",
+      null,alignTime?timeTicks:null);
+    const legend=$("test-sweep-profile-legend");legend.replaceChildren();
+    function addLegend(label,color,dashed=false){
+      const item=document.createElement("span");
+      item.style.borderLeft=`4px ${dashed?"dashed":"solid"} ${color}`;
+      item.textContent=label;
+      legend.append(item);
+    }
+    for(const [i,point] of profiles.entries()){
+      const parameter=sweep.plan.parameter;
+      addLegend(`${sweepLabels[parameter]||parameter}: ${fmt(point.value,6)}`,profileColor(i));
+    }
+    if(initial&&profiles.length){
+      const reference=sweep.plan.parameter==="initial_energy_pj"?` (${fmt(initial.energy_pj,6)} pJ reference)`:"";
+      addLegend("Original input pulse"+reference,initialColor,true);
+    }
+    const sample=profiles[0]?.profile;
+    $("test-sweep-profile-caption").textContent=sample
+      ? `Requested x=${fmt(sample.requested_x_um,3)} μm (sampled x=${fmt(sample.actual_x_um,3)} μm). Window ${fmt(sample.window_ps,3)} ps per curve. `+
+        (alignTime?"Final pulses share the cavity time axis, unwrapped near the first output peak. ":"Final pulse peaks align at 0 ps. ")+
+        (matchTops?"Positive peaks are scaled to 1. ":"All curves use physical power density. ")+
+        (initial?"The dashed original peaks at the mean output peak time.":"")
+      : "Completed runs will appear here in different colors.";
+  }
   function redraw(){
     controls();if(!shown())return;
     const completed=sweep.completed.filter(p=>p.status==="complete");
     chart("test-sweep-chart",[{x:completed.map(p=>p.value),y:completed.map(p=>p.energy_pj),points:true}],
       sweepLabels[sweep.plan?.parameter]||"Swept parameter","Final stored-field energy (pJ)");
     const profiles=completed.filter(p=>p.profile);
-    const profileColor=i=>`hsl(${(i*137.508)%360},65%,38%)`;
-    chart("test-sweep-profiles",profiles.map((p,i)=>({...p.profile,color:profileColor(i)})),
-      "Time from each final pulse peak (ps)","Power density (W/μm)");
+    drawSweepProfiles(profiles);
     for(const section of ["absorber","gain"]){
       chart(`test-sweep-${section}-history`,profiles.map((p,i)=>p.carrier_history
         ? {...p.carrier_history[section],color:profileColor(i)} : {x:[],y:[],color:profileColor(i)}),
@@ -96,16 +160,6 @@
     $("test-sweep-carrier-caption").textContent=carrierSample
       ? `Carrier histories at x=${fmt(carrierSample.actual_x_um,3)} μm (requested ${fmt(carrierSample.requested_x_um,3)} μm), absorber z=${fmt(carrierSample.absorber.z_mm,4)} mm and gain z=${fmt(carrierSample.gain.z_mm,4)} mm. Fixed N scale 0–1; time starts at pulse initialization, without peak alignment. Colors match the final pulse curves.`
       : "Each run records N at the represented z center of each section and the selected overlay x. Colors match the final pulse curves.";
-    const legend=$("test-sweep-profile-legend");legend.replaceChildren();
-    for(const [i,point] of profiles.entries()){
-      const item=document.createElement("span");
-      item.style.borderLeft=`4px solid ${profileColor(i)}`;
-      item.textContent=`${sweepLabels[sweep.plan.parameter]||sweep.plan.parameter}: ${fmt(point.value,6)}`;
-      legend.append(item);
-    }
-    $("test-sweep-profile-caption").textContent=profiles.length
-      ? `Final pulses at requested x=${fmt(profiles[0].profile.requested_x_um,3)} μm (sampled x=${fmt(profiles[0].profile.actual_x_um,3)} μm). Each peak is aligned at 0 ps; shared intensity scale, no individual normalization. Window ${fmt(profiles[0].profile.window_ps,3)} ps. Coordinates/window were captured at Start sweep.`
-      : "Completed runs will appear here in different colors. Peaks align at 0 ps; intensity is not independently normalized.";
     const tbody=$("test-sweep-results");tbody.replaceChildren();
     for(const point of sweep.completed){
       const row=document.createElement("tr");

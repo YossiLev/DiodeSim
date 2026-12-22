@@ -66,18 +66,10 @@ class CarrierHistory:
         return result
 
 
-def final_observation(solver, scale, x_um, window_ps):
-    """Energy plus a bounded, peak-centered final lineout on an unchanged scale."""
-    c = solver.config
-    ix = int(np.argmin(abs(solver.x_um-x_um)))
-    lines, norm = [], 0.0
-    for a in blocks(solver):
-        intensity = abs(a)**2
-        norm += float(np.sum(intensity))
-        lines.append(intensity[:,ix]*scale)
-    line = np.concatenate(lines)
+def pulse_profile(line, dt, requested_x_um, actual_x_um, window_ps):
+    """Keep a bounded lineout with its peak and its original cavity time."""
     peak = int(np.argmax(line))
-    n, dt = len(line), c.dt_ps
+    n = len(line)
     # Circular travel-time coordinates keep a pulse continuous at the ring seam.
     offsets = (np.arange(n)-peak+n//2) % n-n//2
     selected = np.flatnonzero(abs(offsets)*dt <= min(window_ps,n*dt)/2)
@@ -89,11 +81,23 @@ def final_observation(solver, scale, x_um, window_ps):
             keep.add(int(group[np.argmax(line[group])]))
             keep.add(int(group[np.argmin(line[group])]))
         selected = np.array(sorted(keep,key=lambda i:offsets[i]))
-    energy = norm*c.window_width_um/c.nx*dt*scale
-    return energy, {'x':(offsets[selected]*dt).tolist(),'y':line[selected].tolist(),
-        'actual_x_um':float(solver.x_um[ix]),'requested_x_um':x_um,
-        'peak_time_ps':(peak+.5)*dt,'window_ps':min(window_ps,n*dt),
+    return {'x':(offsets[selected]*dt).tolist(),'y':line[selected].tolist(),
+        'actual_x_um':float(actual_x_um),'requested_x_um':requested_x_um,
+        'peak_time_ps':(peak+.5)*dt,'roundtrip_ps':n*dt,'window_ps':min(window_ps,n*dt),
         'samples_in_window':count}
+
+
+def final_observation(solver, scale, x_um, window_ps):
+    """Energy plus a bounded, peak-centered final lineout on an unchanged scale."""
+    c = solver.config
+    ix = int(np.argmin(abs(solver.x_um-x_um)))
+    lines, norm = [], 0.0
+    for a in blocks(solver):
+        intensity = abs(a)**2
+        norm += float(np.sum(intensity))
+        lines.append(intensity[:,ix]*scale)
+    energy = norm*c.window_width_um/c.nx*c.dt_ps*scale
+    return energy, pulse_profile(np.concatenate(lines), c.dt_ps, x_um, solver.x_um[ix], window_ps)
 
 
 class PulseSweep:
@@ -101,6 +105,7 @@ class PulseSweep:
         self.plan = copy.deepcopy(plan)
         self.directory = directory
         self.completed = []
+        self.initial_profile = None
         self.status = 'running'
         self.current = self._create(0)  # Validate pulse before replacing an old sweep.
         self.started = time.monotonic()
@@ -121,6 +126,7 @@ class PulseSweep:
         index = len(self.completed)
         return {'status': self.status, 'plan': copy.deepcopy(self.plan),
                 'completed': copy.deepcopy(self.completed), 'total': len(self.plan['values']),
+                'initial_profile': copy.deepcopy(self.initial_profile),
                 'current_value': self.plan['values'][index] if index < len(self.plan['values']) else None,
                 'current_step': self.current.solver.step_number if self.current else 0,
                 'steps': self.plan['steps']}
@@ -141,14 +147,21 @@ class PulseSweep:
             self.carrier_history.collect(s,start)
             if s.step_number < self.plan['steps']:
                 return
-            energy, profile = final_observation(s,b.scale,self.plan.get('profile_x_um',0),
-                                                 self.plan.get('profile_window_ps',100))
+            x_um = self.plan.get('profile_x_um', 0)
+            window_ps = self.plan.get('profile_window_ps', 100)
+            energy, profile = final_observation(s, b.scale, x_um, window_ps)
+            carrier_history = self.carrier_history.snapshot()
+            if self.initial_profile is None:
+                ix = int(np.argmin(abs(s.x_um-x_um)))
+                self.initial_profile = pulse_profile(b.initial[:,ix]*b.scale, c.dt_ps,
+                                                     x_um, s.x_um[ix], window_ps)
+                self.initial_profile['energy_pj'] = b.energy
             self.completed.append({'value': value, 'status': 'complete', 'steps': s.step_number,
                 'dt_ps': c.dt_ps, 'elapsed_ps': s.step_number*c.dt_ps,
                 'initial_energy_pj': b.energy, 'energy_pj': energy,
                 'energy_ratio': energy/b.energy, 'seconds': time.monotonic()-self.started,
                 'warnings': list(b.warnings),'profile':profile,
-                'carrier_history':self.carrier_history.snapshot()})
+                'carrier_history':carrier_history})
         except Exception as exc:
             self.completed.append({'value': value, 'status': 'failed', 'error': str(exc)})
         if len(self.completed) > index:
