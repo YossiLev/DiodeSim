@@ -2540,3 +2540,15 @@ The completed-round-trip tile now reads the live progress payload.
 Verification passed 21 worker and HTTP tests plus all existing Node checks.
 No outstanding issues identified. Restart the Python server and refresh the
 browser to activate the change.
+
+
+## Equation summary PDF — 2026-12-22
+
+User requested saving the preceding answer as a PDF in the project. Created
+DIODE_UPDATE_EQUATIONS.pdf (3 A4 pages): current absorber/gain population
+equations, analytic fine-step update, bidirectional field update and diffraction,
+spacing/time-step derivation, hard-coded constants, unit convention/model limits,
+and parameter-to-Experiment-setup field table. Typeset with LaTeX and scalable
+fonts. Rendered and visually inspected all three pages; equations/table fit and
+are readable. No simulation code, configuration or running server changed.
+No outstanding work for this export.
