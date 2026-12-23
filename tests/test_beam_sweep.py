@@ -150,14 +150,27 @@ def test_profile_controls_validation(updates):
 
 
 def test_sweep_profiles_keep_energy_scan_amplitude_scaling(tmp_path):
+    import numpy as np
     s=PulseSweep(plan(parameter='initial_energy_pj',start=1,stop=3,step=1,
         pulse={'duration_ps':20},profile_x_um=80,profile_window_ps=100),tmp_path)
     try:
+        b = s.current
+        ix = int(np.argmin(abs(b.solver.x_um-80)))
+        original = b.initial[:,ix].copy()*b.scale
+        dt = b.solver.config.dt_ps
         while s.status=='running':s.advance()
         peaks=[max(r['profile']['y']) for r in s.completed]
         assert peaks[1]/peaks[0]==pytest.approx(2)
         assert peaks[2]/peaks[0]==pytest.approx(3)
         assert all(r['profile']['requested_x_um']==80 for r in s.completed)
+        initial = s.state()['initial_profile']
+        assert initial['energy_pj'] == 1
+        assert initial['requested_x_um'] == 80
+        assert initial['roundtrip_ps'] == len(original)*dt
+        peak = int(np.argmax(original))
+        assert initial['peak_time_ps'] == (peak+.5)*dt
+        indices = (np.rint(np.array(initial['x'])/dt).astype(int)+peak)%len(original)
+        np.testing.assert_array_equal(initial['y'], original[indices])
     finally:s.close()
 
 

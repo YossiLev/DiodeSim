@@ -124,7 +124,7 @@ def main():
     wait('state.status==="paused" && state.snapshot.roundtrip===2 && !busy')
     assert evaluate('state.recording.roundtrip') == 1
     call("Page.reload", {"ignoreCache":True})
-    wait('typeof DiodePhase!=="undefined" && !!state?.snapshot && DiodePhase.mode==="both"')
+    wait('typeof DiodePhase!=="undefined" && typeof state!=="undefined" && !!state?.snapshot && DiodePhase.mode==="both"')
     assert evaluate('DiodePhase.threshold') == .05
     evaluate('document.querySelector("input[name=beam-view][value=intensity]").click()')
     assert evaluate('document.getElementById("plus-phase-card").hidden && !document.getElementById("plus-intensity-card").hidden')
@@ -201,9 +201,14 @@ def main():
     wait('DiodeBeamTest.getSweep().status==="complete" && DiodeBeamTest.getSweep().completed.length===3')
     assert evaluate('DiodeBeamTest.getSweep().completed.every(p=>p.steps===17 && p.status==="complete")')
     assert evaluate('document.getElementById("test-sweep-results").children.length')==3
-    assert evaluate('document.getElementById("test-sweep-profile-legend").children.length')==3
+    assert evaluate('document.getElementById("test-sweep-profile-legend").children.length')==4
     assert evaluate('DiodeBeamTest.getSweep().completed.every(p=>p.profile && p.profile.x.length===p.profile.y.length && p.profile.x.includes(0))')
-    assert evaluate('new Set([...document.getElementById("test-sweep-profile-legend").children].map(e=>e.style.borderLeftColor)).size')==3
+    assert evaluate('new Set([...document.getElementById("test-sweep-profile-legend").children].map(e=>e.style.borderLeftColor)).size')==4
+    assert evaluate('DiodeBeamTest.getSweep().initial_profile.energy_pj')==3
+    edit("test-sweep-profile-alignment","time","change")
+    edit("test-sweep-profile-scale","tops","change")
+    assert evaluate('document.getElementById("test-sweep-profile-caption").textContent.includes("share the cavity time axis")')
+    assert evaluate('document.getElementById("test-sweep-profile-caption").textContent.includes("scaled to 1")')
     assert evaluate('DiodeBeamTest.getSweep().completed.every(p=>p.carrier_history && p.carrier_history.samples===18 && p.carrier_history.absorber.x[0]===0 && p.carrier_history.gain.x[0]===0)')
     assert evaluate('document.getElementById("test-sweep-carrier-caption").textContent.includes("without peak alignment")')
     assert not evaluate('document.getElementById("test-sweep-export").disabled')

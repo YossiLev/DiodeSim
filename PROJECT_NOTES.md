@@ -2570,3 +2570,47 @@ Recommend measured pump-probe recovery versus bias, possibly density-dependent o
 multi-timescale, replacing provisional law. Primary context: Karin et al., APL64,
 676–678(1994), DOI10.1063/1.111058, bulk/SQW GaAs/AlGaAs (not a calibration of this
 InGaAs device). No code/parameter/PDF changes in this explanatory turn.
+
+## Single-pulse sweep overlay controls — 2026-12-22
+
+Added independent alignment and vertical-scale selectors to the final pulse
+chart. The defaults center the peaks at zero and use the shared physical
+power-density scale. Common time plots the sampled output peak locations on
+the same cavity axis, with a shared seam reference. Match tops normalizes each
+positive peak to one. Both selectors work on completed sweep data.
+
+The dashed original uses the stored input lineout from the first successful
+sweep point at the same lateral sample and time window. Its peak is placed at
+the mean displayed output peak time. For initial-energy sweeps the legend
+identifies the reference energy. The sweep API and JSON export now include this
+original profile and the cavity period used for alignment.
+
+Verification covered both solver backends (62 tests), all Node checks, and an
+isolated Chrome workflow with the overlay, both selectors, and responsive layout.
+No outstanding issues identified. Restart the Python server, refresh the browser,
+and start a sweep to capture the input profile.
+
+## Git synchronization and merge recovery — 2026-12-23
+
+User requested fixing Git problems and merging. Initial main6e96416 was four
+commits behind origin/main814da84, with a staged18-line absorber recovery note in
+PROJECT_NOTES.md. No merge/rebase was in progress and no source changes were lost.
+Fetched origin, preserved the staged note as commita3e809f, and merged origin/main.
+The only conflict was simultaneous appended sections in PROJECT_NOTES.md; retained
+both the full local recovery-bias explanation and incoming sweep-overlay controls
+entry. Incoming code/PDF changes otherwise merged without manual edits. Both
+existing and incoming equation PDFs retained. No reset, rebase, force update,
+server restart or remote push performed.
+
+Recovery backup: /tmp/diodesim-git-recovery-20261223 contains the original HEAD,
+staged/unstaged patches and complete pre-merge notes. Verified merged notes retain
+all original local text exactly and the incoming overlay entry exactly once.
+Git connectivity check passed. All seven existing Node checks passed, including
+new alignment/normalization/original-pulse overlay controls. Full Python regression
+result and final merge commit verification recorded below before completion.
+
+Next: merged main is ready for normal use and can be pushed when requested.
+No remaining implementation work was introduced by this Git-only repair.
+
+Full merged-tree validation:220 tests passed in68.73s, DIODESIM_THREADS=2,
+with isolated HTTP sockets. No unresolved failures or conflict markers remain.
