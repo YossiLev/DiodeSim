@@ -2552,3 +2552,21 @@ and parameter-to-Experiment-setup field table. Typeset with LaTeX and scalable
 fonts. Rendered and visually inspected all three pages; equations/table fit and
 are readable. No simulation code, configuration or running server changed.
 No outstanding work for this export.
+
+## Meaning/limitations of absorber recovery bias law — 2026-12-22
+
+User asks why spontaneous-emission lifetime is absent and why b² appears in
+taua=tau_ref/(V/4.8V)². Clarify explicitly: square and20ps default are provisional
+choices, not derived from this diode or fitted measurements. Single taua is an
+effective recovery time, potentially including carrier extraction, nonradiative
+and radiative recombination. Independent first-order channels add rates only as
+an approximation; do not append radiative loss to an already total measured taua
+and double-count it. The field's phenomenological noise is separate and not a
+calibrated carrier-photon spontaneous-emission ledger. Reverse bias can remove
+carriers without a photon; fast recovery need not equal radiative lifetime.
+Simple low-field drift transit suggests inverse field dependence (including built-
+in field), high-field velocity saturation can limit it; neither derives V^−2.
+Recommend measured pump-probe recovery versus bias, possibly density-dependent or
+multi-timescale, replacing provisional law. Primary context: Karin et al., APL64,
+676–678(1994), DOI10.1063/1.111058, bulk/SQW GaAs/AlGaAs (not a calibration of this
+InGaAs device). No code/parameter/PDF changes in this explanatory turn.
