@@ -634,7 +634,10 @@ can be added to the same per-point result records. See HOW_TO_RUN.md for workflo
 
 Completed pulse sweeps additionally retain a bounded final temporal lineout per
 point and overlay all final profiles in distinct colors, with parameter-value
-legend. Choose capture x and time window before Start sweep. Profiles are centered
+legend. Choose capture x before Start sweep. The shared “Plot window around the
+original pulse” selector also controls sweep pulse and N charts, before or after
+completion (20/100/500 ps or full window). Pulse profiles retain all four zoom
+levels; older sweeps need rerunning to capture them. Profiles are centered
 on their own final peak with a common unnormalized intensity scale (W/µm); they are
 included in sweep JSON. No full per-point field state is retained, so past runs
 cannot be resampled at a different x. Energy diagnostics still integrate the full
@@ -642,7 +645,9 @@ numerical state independently of the profile display window/reduction.
 
 Sweeps also overlay gain-center and absorber-center N histories at the selected
 profile x. Colors match final pulse shapes, N is fixed to0–1, and elapsed ps runs
-from initialization to the final step without peak alignment. The full advancement
+from initialization without peak alignment. Zoom windows follow the strongest
+departure from initial N in each chart; the full-window option shows all elapsed
+time. The full advancement
 is sampled at finest dt using existing Python/native probes, including initial N;
 bounded streaming extrema reduction avoids retaining an entire long trace per
 run. Curves and actual sampled coordinates are exported with each sweep point.

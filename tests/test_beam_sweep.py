@@ -144,9 +144,34 @@ def test_final_profile_keeps_peak_scale_and_bounds_transport(tmp_path,window):
 
 
 @pytest.mark.parametrize('updates',[{'profile_x_um':1e6},{'profile_x_um':float('nan')},
-    {'profile_window_ps':0},{'profile_window_ps':True}])
+    {'profile_window_ps':-1},{'profile_window_ps':True}])
 def test_profile_controls_validation(updates):
     with pytest.raises(ValueError):plan(**updates)
+
+
+def test_profile_windows_preserve_fine_samples_and_full_cavity():
+    import numpy as np
+    from diodesim.beam_sweep import pulse_profile
+    dt=.05
+    line=np.random.default_rng(17).random(100001)
+    line[2]=4  # Check wrapping across the cavity boundary as well.
+    profile=pulse_profile(line,dt,0,0,100)
+    assert set(profile['windows'])=={'20','100','500','0'}
+    for key,curve in profile['windows'].items():
+        width=float(key) or len(line)*dt
+        x=np.array(curve['x'])
+        indices=(np.rint(x/dt).astype(int)+2)%len(line)
+        np.testing.assert_array_equal(curve['y'],line[indices])
+        assert len(x)<=2000
+        assert np.all(np.diff(x)>0)
+        assert max(abs(x))<=width/2
+        assert max(curve['y'])==4
+    assert profile['windows']['20']['samples_in_window']==401
+    assert profile['windows']['0']['samples_in_window']==len(line)
+    assert profile['x']==profile['windows']['100']['x']
+    full=pulse_profile(line,dt,0,0,0)
+    assert full['x']==full['windows']['0']['x']
+    assert plan(profile_window_ps=0)['profile_window_ps']==0
 
 
 def test_sweep_profiles_keep_energy_scan_amplitude_scaling(tmp_path):

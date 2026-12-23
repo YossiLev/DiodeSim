@@ -72,19 +72,26 @@ def pulse_profile(line, dt, requested_x_um, actual_x_um, window_ps):
     n = len(line)
     # Circular travel-time coordinates keep a pulse continuous at the ring seam.
     offsets = (np.arange(n)-peak+n//2) % n-n//2
-    selected = np.flatnonzero(abs(offsets)*dt <= min(window_ps,n*dt)/2)
-    selected = selected[np.argsort(offsets[selected])]
-    count = len(selected)
-    if count > 2000:
-        keep = {int(selected[0]),int(selected[-1]),peak}
-        for group in np.array_split(selected,500):
-            keep.add(int(group[np.argmax(line[group])]))
-            keep.add(int(group[np.argmin(line[group])]))
-        selected = np.array(sorted(keep,key=lambda i:offsets[i]))
-    return {'x':(offsets[selected]*dt).tolist(),'y':line[selected].tolist(),
+    def window_curve(width):
+        width = min(width,n*dt) if width else n*dt
+        selected = np.flatnonzero(abs(offsets)*dt <= width/2)
+        selected = selected[np.argsort(offsets[selected])]
+        count = len(selected)
+        if count > 2000:
+            keep = {int(selected[0]),int(selected[-1]),peak}
+            for group in np.array_split(selected,500):
+                keep.add(int(group[np.argmax(line[group])]))
+                keep.add(int(group[np.argmin(line[group])]))
+            selected = np.array(sorted(keep,key=lambda i:offsets[i]))
+        return {'x':(offsets[selected]*dt).tolist(),'y':line[selected].tolist(),
+                'window_ps':width,'samples_in_window':count}
+    windows = {str(width):window_curve(width) for width in (20,100,500,0)}
+    selected_window = windows.get(str(window_ps))
+    if selected_window is None:
+        selected_window = window_curve(window_ps)
+    return {**selected_window,
         'actual_x_um':float(actual_x_um),'requested_x_um':requested_x_um,
-        'peak_time_ps':(peak+.5)*dt,'roundtrip_ps':n*dt,'window_ps':min(window_ps,n*dt),
-        'samples_in_window':count}
+        'peak_time_ps':(peak+.5)*dt,'roundtrip_ps':n*dt,'windows':windows}
 
 
 def final_observation(solver, scale, x_um, window_ps):

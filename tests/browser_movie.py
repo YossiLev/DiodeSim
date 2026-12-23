@@ -211,6 +211,15 @@ def main():
     assert evaluate('document.getElementById("test-sweep-profile-caption").textContent.includes("scaled to 1")')
     assert evaluate('DiodeBeamTest.getSweep().completed.every(p=>p.carrier_history && p.carrier_history.samples===18 && p.carrier_history.absorber.x[0]===0 && p.carrier_history.gain.x[0]===0)')
     assert evaluate('document.getElementById("test-sweep-carrier-caption").textContent.includes("without peak alignment")')
+    for window in [20,500,0,100]:
+        edit('test-view',window,'change')
+        wait(f'DiodeBeamTest.getState()?.view_ps==={window}')
+        if window:
+            assert evaluate(f'document.getElementById("test-sweep-profile-caption").textContent.includes("Window {window} ps")')
+            assert evaluate('document.getElementById("test-sweep-carrier-caption").textContent.includes("strongest departure")')
+        else:
+            assert evaluate('document.getElementById("test-sweep-carrier-caption").textContent.includes("complete recorded time range")')
+        assert evaluate('DiodeBeamTest.getState().step')==34
     assert not evaluate('document.getElementById("test-sweep-export").disabled')
     assert evaluate('DiodeBeamTest.getState().step')==34
     assert evaluate('state.snapshot.step')==main_step

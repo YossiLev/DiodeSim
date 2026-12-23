@@ -2614,3 +2614,42 @@ No remaining implementation work was introduced by this Git-only repair.
 
 Full merged-tree validation:220 tests passed in68.73s, DIODESIM_THREADS=2,
 with isolated HTTP sockets. No unresolved failures or conflict markers remain.
+
+## Shared single-pulse/sweep plot window — 2026-12-23
+
+The single-pulse “Plot window around the original pulse” selector now also controls
+sweep final pulse overlays and gain/absorber N histories. User confirmed both pulse
+and N charts should zoom. Removed the duplicate sweep capture-window input; Start
+sweep reads the shared selector. It also redraws completed sweeps immediately,
+including when no individual test pulse exists. Existing alignment, power scale,
+match-tops and dashed original-reference options remain available.
+
+Sweep profiles retain bounded extrema-preserving lineouts for 20/100/500 ps and
+full cavity, so changing the window after completion preserves local detail.
+Root profile fields remain backward compatible; preset curves are exported under
+profile.windows, with key "0" meaning full cavity. API now accepts zero for full
+window. Memory stays bounded per run; no additional fields or checkpoints saved.
+Pulse zoom follows pulse peaks. Each N chart retains elapsed initialization time,
+fixed N limits 0–1, and a common zoom centered on the largest departure from initial
+N across runs in that section. Zoom stays inside the recorded interval; flat
+histories center on the interval midpoint. Full window shows complete N history.
+Energy-versus-parameter data and simulation evolution are unchanged.
+
+Updated UI guidance, HOW_TO_RUN and README. Numerical tests: 63 passed, covering
+both solver backends and exact preset-window samples, seam wrapping, peak/scale
+preservation and bounded transport. Node control checks passed including sweep-only
+redraw, shared-axis alignment, preset switching and N zoom limits. Isolated Chrome
+smoke/optics/animation workflows passed, including shared-window changes after a
+sweep without advancing either test or main simulation. HTTP verification result
+recorded below when complete.
+
+Activation: restart Python server and hard-refresh browser; no C rebuild. Rerun
+older completed sweeps to acquire all preset windows (legacy data shows a warning).
+Existing carrier-history extrema reduction remains in use at long durations.
+No new physics or outstanding implementation issues introduced. Suggested next:
+inspect experimental sweep overlays with the shared zoom and existing alignment
+options. User server/runs and NOTES_TO_MYSELF.md were not modified.
+
+HTTP verification: all 12 server tests passed, including full-window sweep API
+and exported preset windows. Total targeted Python result: 75 passed. JS syntax
+and diff whitespace checks passed. Browser logs: /tmp/diodesim-movie-20261210-yo0r03pl.

@@ -289,14 +289,16 @@ parameter value. Peaks are aligned at0ps; curves share the same W/µm intensity
 scale and are not individually normalized. For input-energy scans, amplitude
 changes therefore remain visible.
 
-Set **Pulse overlay x (µm)** and **Pulse overlay time window (ps)** before starting
-the sweep (defaults0µm and100ps). The closest represented x is reported. These
-settings are captured at sweep start; changing them later does not resample past
-runs. The selected window follows the strongest final pulse even across the cavity
-ring boundary. Compact final lineouts, their absolute peak travel-time coordinates
-and actual sampled x are included in the JSON export. Long windows use an extrema-
-preserving display reduction; pulse evolution and energy calculations are unchanged.
-Existing completed sweeps need rerunning to collect profiles after this update.
+Set **Pulse overlay x (µm)** before starting the sweep (default 0 µm). The
+closest represented x is reported and cannot be changed for completed runs.
+The shared **Plot window around the original pulse** selector controls the
+individual comparison and sweep pulse/carrier charts. Change it before or after
+a sweep: 20, 100, 500 ps, or full window. Final pulse windows follow each pulse's
+peak, including across the cavity boundary, and retain the existing alignment
+and vertical-scale options. The energy-versus-parameter chart is unchanged.
+Compact preset lineouts, absolute peak travel times and sampled x are exported
+in JSON. Long windows use extrema-preserving display reduction; evolution and
+energy calculations are unchanged. Rerun older sweeps to capture all zoom levels.
 
 Two more sweep overlays show **Absorber population N** and **Gain population N**
 versus elapsed simulation time. They sample the central represented material cell
@@ -304,8 +306,10 @@ of each section at **Pulse overlay x**, using the same run colors as the pulse
 profiles. The caption reports actual sampled x and z coordinates. Both use fixed
 N limits0–1 and retain their initial values. They are time histories, not final
 population snapshots or averages. Unlike the pulse-shape overlay, time is measured
-from initialization without peak alignment, and the full advancement is shown
-regardless of the pulse overlay window. Recovery after passage is therefore visible.
+from initialization without peak alignment. Each zoom window centers on the largest
+departure from initial N across the runs in that chart and stays within the
+recorded range. Flat histories center on the elapsed interval. The full-window
+option shows the complete advancement, including recovery after passage.
 
 Every fine step is sampled using the existing carrier probes; long histories are
 reduced with minima/maxima preserved in bounded time bins. Compact carrier curves

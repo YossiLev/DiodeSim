@@ -69,13 +69,13 @@
   $("test-sweep-start").onclick=()=>run(()=>api("/api/test/sweep",{...definition(),
     parameter:$("test-sweep-parameter").value,start:read("test-sweep-from"),stop:read("test-sweep-through"),
     step:read("test-sweep-increment"),steps:read("test-sweep-steps"),
-    profile_x_um:read("test-sweep-profile-x"),profile_window_ps:read("test-sweep-profile-window")}));
+    profile_x_um:read("test-sweep-profile-x"),profile_window_ps:read("test-view")}));
   $("test-sweep-stop").onclick=()=>run(()=>api("/api/test/sweep/stop",{}));
   $("test-sweep-export").onclick=()=>download("diodesim-pulse-sweep.json",sweep);
   for(const id of ["test-sweep-profile-alignment","test-sweep-profile-scale"])$(id).onchange=redraw;
   for(const id of ["test-gain","test-absorber","test-passive"])$(id).onchange=controls;
   $("test-lineout").onclick=()=>run(lineout);
-  $("test-view").onchange=()=>{if(snapshot&&status!=="running")run(lineout);};
+  $("test-view").onchange=()=>{redraw();if(snapshot&&status!=="running")run(lineout);};
   $("test-x").onchange=()=>{if(snapshot&&status!=="running")run(lineout);};
   $("test-shift").onchange=()=>{if(snapshot&&status!=="running")run(lineout);};
   $("test-align").onclick=()=>run(async()=>{$("test-shift").value=snapshot.peak_shift_ps;await lineout();});
@@ -84,8 +84,11 @@
     const alignTime=$("test-sweep-profile-alignment").value==="time";
     const matchTops=$("test-sweep-profile-scale").value==="tops";
     const origin=profiles[0]?.profile.peak_time_ps??0;
+    const windowPs=Number($("test-view").value);
+    const withWindow=profile=>({...profile,...profile.windows?.[String(windowPs)]});
     const outputTops=[];
     function displayCurve(profile, shift, color, dashed=false){
+      profile=withWindow(profile);
       const peak=Math.max(0,...profile.y);
       return {
         x:profile.x.map(x=>x+shift),
@@ -116,10 +119,13 @@
         return {value,label:fmt(value,2)};
       });
     };
+    const meanTop=outputTops.length?outputTops.reduce((sum,t)=>sum+t,0)/outputTops.length:(alignTime?origin:0);
+    const center=alignTime?meanTop:0;
+    const ymax=curves.reduce((max,curve)=>Math.max(max,...curve.y),0)||1;
     chart("test-sweep-profiles",curves,
       alignTime?"Common cavity travel time (ps)":"Time from pulse peak (ps)",
       matchTops?"Relative power density (peak = 1)":"Power density (W/μm)",
-      null,alignTime?timeTicks:null);
+      windowPs>0?[center-windowPs/2,center+windowPs/2,0,ymax]:null,alignTime?timeTicks:null);
     const legend=$("test-sweep-profile-legend");legend.replaceChildren();
     function addLegend(label,color,dashed=false){
       const item=document.createElement("span");
@@ -135,12 +141,13 @@
       const reference=sweep.plan.parameter==="initial_energy_pj"?` (${fmt(initial.energy_pj,6)} pJ reference)`:"";
       addLegend("Original input pulse"+reference,initialColor,true);
     }
-    const sample=profiles[0]?.profile;
+    const sample=profiles[0]?.profile&&withWindow(profiles[0].profile);
     $("test-sweep-profile-caption").textContent=sample
       ? `Requested x=${fmt(sample.requested_x_um,3)} μm (sampled x=${fmt(sample.actual_x_um,3)} μm). Window ${fmt(sample.window_ps,3)} ps per curve. `+
         (alignTime?"Final pulses share the cavity time axis, unwrapped near the first output peak. ":"Final pulse peaks align at 0 ps. ")+
         (matchTops?"Positive peaks are scaled to 1. ":"All curves use physical power density. ")+
-        (initial?"The dashed original peaks at the mean output peak time.":"")
+        (initial?"The dashed original peaks at the mean output peak time. ":"")+
+        (profiles.some(p=>!p.profile.windows)?"Older profiles have a fixed captured window; rerun the sweep to capture all zoom levels.":"")
       : "Completed runs will appear here in different colors.";
   }
   function redraw(){
@@ -150,15 +157,30 @@
       sweepLabels[sweep.plan?.parameter]||"Swept parameter","Final stored-field energy (pJ)");
     const profiles=completed.filter(p=>p.profile);
     drawSweepProfiles(profiles);
+    const windowPs=Number($("test-view").value);
     for(const section of ["absorber","gain"]){
-      chart(`test-sweep-${section}-history`,profiles.map((p,i)=>p.carrier_history
-        ? {...p.carrier_history[section],color:profileColor(i)} : {x:[],y:[],color:profileColor(i)}),
+      const curves=profiles.map((p,i)=>p.carrier_history
+        ? {...p.carrier_history[section],color:profileColor(i)} : {x:[],y:[],color:profileColor(i)});
+      const end=Math.max(1,...profiles.map(p=>p.elapsed_ps));
+      let center=end/2,change=0;
+      for(const curve of curves){
+        const initial=curve.y[0];
+        curve.y.forEach((n,i)=>{
+          if(Math.abs(n-initial)>change){change=Math.abs(n-initial);center=curve.x[i];}
+        });
+      }
+      // Keep elapsed time, with a common window for all runs in this chart.
+      const width=windowPs>0?Math.min(windowPs,end):end;
+      const start=Math.max(0,Math.min(center-width/2,end-width));
+      chart(`test-sweep-${section}-history`,curves,
         "Elapsed simulation time (ps)",`${section==="gain"?"Gain":"Absorber"} population N`,
-        [0,Math.max(1,...profiles.map(p=>p.elapsed_ps)),0,1]);
+        [start,start+width,0,1]);
     }
     const carrierSample=profiles.find(p=>p.carrier_history)?.carrier_history;
     $("test-sweep-carrier-caption").textContent=carrierSample
-      ? `Carrier histories at x=${fmt(carrierSample.actual_x_um,3)} μm (requested ${fmt(carrierSample.requested_x_um,3)} μm), absorber z=${fmt(carrierSample.absorber.z_mm,4)} mm and gain z=${fmt(carrierSample.gain.z_mm,4)} mm. Fixed N scale 0–1; time starts at pulse initialization, without peak alignment. Colors match the final pulse curves.`
+      ? `Carrier histories at x=${fmt(carrierSample.actual_x_um,3)} μm (requested ${fmt(carrierSample.requested_x_um,3)} μm), absorber z=${fmt(carrierSample.absorber.z_mm,4)} mm and gain z=${fmt(carrierSample.gain.z_mm,4)} mm. Fixed N scale 0–1; time starts at pulse initialization, without peak alignment. `+
+        (windowPs>0?"The shared plot window follows the strongest departure from initial N in each chart, clipped to the recorded time range. ":"The complete recorded time range is shown. ")+
+        "Colors match the final pulse curves."
       : "Each run records N at the represented z center of each section and the selected overlay x. Colors match the final pulse curves.";
     const tbody=$("test-sweep-results");tbody.replaceChildren();
     for(const point of sweep.completed){

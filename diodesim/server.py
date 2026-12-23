@@ -73,7 +73,7 @@ def pulse_sweep_plan(payload):
         raise ValueError('Pulse definition must be an object')
     half_width = plan['config']['window_width_um']/2
     profile_x = number(payload,'profile_x_um',0,-half_width,half_width)
-    profile_window = number(payload,'profile_window_ps',100,1e-12,1e9)
+    profile_window = number(payload,'profile_window_ps',100,0,1e9)
     return {k: plan[k] for k in ('config','parameter','values')} | {
         'steps':steps,'pulse':pulse,'profile_x_um':profile_x,'profile_window_ps':profile_window}
 

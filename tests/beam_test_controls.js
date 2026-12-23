@@ -16,7 +16,7 @@ let showSweep=false;
 const context=vm.createContext({$,fmt:String,testConfigurationFromEditors:()=>editorConfig,
   api:async(path,body)=>{requests.push({path,body});if(path==='/api/test/sweep')return sweepResponse;return {
     status:'paused',snapshot:showSweep?null:{test_options:active,step:0,dt_ps:.1,roundtrip_steps:100}};},
-  chart:(id,curves,xLabel,yLabel)=>charts.set(id,{curves,xLabel,yLabel}),
+  chart:(id,curves,xLabel,yLabel,bounds)=>charts.set(id,{curves,xLabel,yLabel,bounds}),
   document:{createElement:()=>({style:{},append(){}})},
   message(){},window:{addEventListener(){}},setInterval(){}});
 vm.runInContext(fs.readFileSync('diodesim/web/beam-test.js','utf8'),context);
@@ -39,7 +39,7 @@ vm.runInContext(fs.readFileSync('diodesim/web/beam-test.js','utf8'),context);
   assert.equal(init.body.pulse.absorber_enabled,false);
   assert.equal('power_scale' in init.body.pulse,false,'Scale comes only from Setup in new requests');
   assert.equal(requests.some(r=>r.path==='/api/reset'||r.path==='/api/advance'),false);
-  for(const [id,value] of [['test-sweep-from',3],['test-sweep-through',6],['test-sweep-increment',.5],['test-sweep-steps',123],['test-sweep-profile-x',80],['test-sweep-profile-window',100]])$(id).value=String(value);
+  for(const [id,value] of [['test-sweep-from',3],['test-sweep-through',6],['test-sweep-increment',.5],['test-sweep-steps',123],['test-sweep-profile-x',80],['test-view',100]])$(id).value=String(value);
   $('test-sweep-parameter').value='absorber_bias_v';
   await $('test-sweep-start').onclick();
   const sweep=requests.find(r=>r.path==='/api/test/sweep'&&r.body);
@@ -55,12 +55,17 @@ vm.runInContext(fs.readFileSync('diodesim/web/beam-test.js','utf8'),context);
   assert.equal(energySweep.body.config,editorConfig);
   showSweep=true;
   $('beamtest').hidden=false;
-  const profile=(peak_time_ps,peak)=>({x:[-1,0,1],y:[peak/2,peak,peak/3],peak_time_ps,roundtrip_ps:100,
-    actual_x_um:1,requested_x_um:1,window_ps:2});
+  const profile=(peak_time_ps,peak)=>({x:[-1,0,1],y:[peak/2,peak,peak/3],peak_time_ps,roundtrip_ps:1000,
+    actual_x_um:1,requested_x_um:1,window_ps:2,
+    windows:Object.fromEntries([20,100,500,0].map(width=>[String(width),{
+      x:[-(width||1000)/2,0,(width||1000)/2],y:[peak/2,peak,peak/3],window_ps:width||1000}]))});
   sweepResponse={status:'complete',total:3,plan:{parameter:'initial_energy_pj'},
-    completed:[{status:'complete',value:1,profile:profile(98,4)},
-      {status:'complete',value:2,profile:profile(2,8)},
-      {status:'complete',value:3,profile:profile(50,0)}],
+    completed:[{status:'complete',value:1,profile:profile(998,4),elapsed_ps:1000,
+      carrier_history:{actual_x_um:1,requested_x_um:1,
+        gain:{x:[0,100,900,1000],y:[.8,.5,.7,.8],z_mm:2},
+        absorber:{x:[0,100,900,1000],y:[0,.2,.9,.1],z_mm:4.75}}},
+      {status:'complete',value:2,profile:profile(2,8),elapsed_ps:1000},
+      {status:'complete',value:3,profile:profile(500,0),elapsed_ps:1000}],
     initial_profile:{...profile(81,2),energy_pj:1}};
   for(const id of ['test-sweep-results','test-sweep-profile-legend']){
     Object.assign($(id),{replaceChildren(){},append(){}});
@@ -75,7 +80,7 @@ vm.runInContext(fs.readFileSync('diodesim/web/beam-test.js','utf8'),context);
   assert.equal(pulseChart().curves.at(-1).dashed,true);
   const requestCount=requests.length;
   alignment.value='time';alignment.onchange();
-  assert.deepEqual(sample('x',1),[98,102,50,100],'Mean peak position uses the shared axis across the seam');
+  assert.deepEqual(sample('x',1),[998,1002,500,1000],'Mean peak position uses the shared axis across the seam');
   assert.match(pulseChart().xLabel,/Common cavity/);
   scale.value='tops';scale.onchange();
   assert.deepEqual(sample('y',1),[1,1,0,1]);
@@ -86,5 +91,20 @@ vm.runInContext(fs.readFileSync('diodesim/web/beam-test.js','utf8'),context);
   assert.equal(requests.length,requestCount);
   assert.equal(sweepResponse.completed[1].profile.peak_time_ps,2);
   assert.equal(sweepResponse.initial_profile.y[1],2);
+  $('test-view').value='20';$('test-view').onchange();
+  assert.deepEqual(Array.from(pulseChart().bounds.slice(0,2)),[-10,10]);
+  assert.deepEqual(sample('x',0),[-10,-10,-10,-10]);
+  assert.deepEqual(Array.from(charts.get('test-sweep-gain-history').bounds),[90,110,0,1]);
+  assert.deepEqual(Array.from(charts.get('test-sweep-absorber-history').bounds),[890,910,0,1]);
+  $('test-view').value='500';$('test-view').onchange();
+  assert.deepEqual(Array.from(pulseChart().bounds.slice(0,2)),[-250,250]);
+  assert.deepEqual(sample('x',0),[-250,-250,-250,-250]);
+  alignment.value='time';alignment.onchange();
+  assert.deepEqual(Array.from(pulseChart().bounds.slice(0,2)),[750,1250]);
+  $('test-view').value='0';$('test-view').onchange();
+  assert.equal(pulseChart().bounds,null);
+  assert.deepEqual(Array.from(charts.get('test-sweep-gain-history').bounds),[0,1000,0,1]);
+  assert.deepEqual(Array.from(charts.get('test-sweep-absorber-history').bounds),[0,1000,0,1]);
+  assert.equal(requests.length,requestCount,'Window changes redraw sweeps without numerical requests');
   console.log('Beam test controls PASS: editor settings, pulse alignment, scaling and original-pulse overlay');
 })().catch(error=>{console.error(error);process.exitCode=1;});
