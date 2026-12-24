@@ -2707,3 +2707,35 @@ Activation: refresh browser (hard refresh if cached); no C rebuild or server res
 required. Suggested next: use combined setup files for transfers; retain separate
 optics import until the user requests removal. No new outstanding issues; calibration
 and energy-conservation model questions in earlier notes remain open.
+
+## Stop idle browser polling — 2026-12-24
+
+User confirmed idle polling is unnecessary, especially after a single-pulse test
+has completed. Main poll now requests only active channels: main state when
+starting/running/recording, and main sweep when starting/running/pausing. It makes
+no requests when both are inactive. Beam-test timer no longer polls merely because
+the tab is visible; it refreshes only while the test or its sweep is running.
+Timers remain lightweight local callbacks; idle callbacks send no HTTP requests.
+
+Initial page load, explicit actions, lineout/window controls and opening the test
+tab still fetch required state. Starting/advancing/resuming work refreshes status
+and enables active polling; the completion snapshot/results are obtained before
+polling stops. A pending main-sweep pause/resume/stop flag preserves polling until
+the asynchronous command is reflected in server state, avoiding a resume race
+where the first response still reports paused. Errors/completion/stopping clear
+that pending state. Browser does not auto-detect other windows' actions or server
+disconnections while idle; refresh/reopen the relevant tab to check server state.
+Simulation processes, numerical stepping and data collection are unchanged.
+
+Verification: all seven Node suites passed. Added coverage for no idle requests,
+active test/sweep refresh and stopping after completion, independent main/sweep
+poll gates, startup and pending resume. Isolated Chrome smoke/optics/animation
+workflows passed, including an observed 2.2-second interval with zero API requests
+on a visible completed test bench after test and sweep completion. Existing main
+run, test advancement, recording and sweep completion still update normally.
+JS syntax and whitespace checks passed. Browser logs:
+/tmp/diodesim-movie-20261210-y7_pvau4. Updated HOW_TO_RUN.md.
+
+Activation: refresh browser; no server restart or C rebuild. No outstanding issues
+introduced. Suggested next: normal test-bench use and confirm quiet idle server
+logs. Existing user edits, server/runs and NOTES_TO_MYSELF.md preserved.

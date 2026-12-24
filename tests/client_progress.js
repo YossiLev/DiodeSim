@@ -31,7 +31,7 @@ const context = vm.createContext({
     else rootAttributes.delete(name);
   }}},
 });
-vm.runInContext("let state, studyState; let busy=false;"+
+vm.runInContext("let state, studyState, pendingStudyAction=null; let busy=false,polling=false;"+
   source.slice(source.indexOf("function renderProgress()"), source.indexOf("function render(){"))+
   source.slice(source.indexOf("async function refreshState()"), source.indexOf("async function refreshRuns()")), context);
 (async () => {
@@ -62,5 +62,22 @@ vm.runInContext("let state, studyState; let busy=false;"+
     assert.equal(iconPath, active ? "/favicon-calculating.svg" : "/favicon.svg", `Sweep tab icon: ${status}`);
   }
   assert.deepEqual(paths, ["/api/state", "/api/state?since_snapshot=a", "/api/state?since_snapshot=a"]);
+  vm.runInContext(source.slice(source.indexOf('async function poll(){'),source.indexOf('\nview();',source.indexOf('async function poll(){'))),context);
+  await vm.runInContext('poll()',context);
+  assert.equal(paths.length,3,'Idle main run and sweep must not poll');
+  vm.runInContext(`let mainPolls=0,studyPolls=0;
+    refreshState=async()=>{mainPolls++;state={status:"paused"};};
+    refreshStudy=async()=>{studyPolls++;studyState={status:"complete"};pendingStudyAction=null;};
+    state={status:"running"};`,context);
+  await vm.runInContext('poll();',context);
+  await vm.runInContext('poll();',context);
+  assert.equal(vm.runInContext('mainPolls',context),1,'Stop main polling after the final state');
+  assert.equal(vm.runInContext('studyPolls',context),0,'Idle sweep must not be requested during a main run');
+  vm.runInContext('studyState={status:"starting"}',context);
+  await vm.runInContext('poll();',context);
+  assert.equal(vm.runInContext('studyPolls',context),1,'Starting sweeps must continue polling');
+  vm.runInContext('studyState={status:"paused"};pendingStudyAction="resume";',context);
+  await vm.runInContext('poll();',context);
+  assert.equal(vm.runInContext('studyPolls',context),2,'Resume must poll until the asynchronous command is observed');
   console.log("Client numeric progress / graphical revision checks passed");
 })().catch(error => {console.error(error);process.exitCode=1;});

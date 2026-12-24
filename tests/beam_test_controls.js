@@ -13,12 +13,13 @@ const editorConfig={nz:120,temporal_substeps:5,power_density_scale:4};
 const charts=new Map();
 let sweepResponse={status:'idle',completed:[],total:0};
 let showSweep=false;
+let timer,testStatus='paused';
 const context=vm.createContext({$,fmt:String,testConfigurationFromEditors:()=>editorConfig,
   api:async(path,body)=>{requests.push({path,body});if(path==='/api/test/sweep')return sweepResponse;return {
-    status:'paused',snapshot:showSweep?null:{test_options:active,step:0,dt_ps:.1,roundtrip_steps:100}};},
+    status:testStatus,snapshot:showSweep?null:{test_options:active,step:0,dt_ps:.1,roundtrip_steps:100}};},
   chart:(id,curves,xLabel,yLabel,bounds)=>charts.set(id,{curves,xLabel,yLabel,bounds}),
   document:{createElement:()=>({style:{},append(){}})},
-  message(){},window:{addEventListener(){}},setInterval(){}});
+  message(){},window:{addEventListener(){}},setInterval(fn){timer=fn;}});
 vm.runInContext(fs.readFileSync('diodesim/web/beam-test.js','utf8'),context);
 (async()=>{
   await context.DiodeBeamTest.refresh();
@@ -106,5 +107,19 @@ vm.runInContext(fs.readFileSync('diodesim/web/beam-test.js','utf8'),context);
   assert.deepEqual(Array.from(charts.get('test-sweep-gain-history').bounds),[0,1000,0,1]);
   assert.deepEqual(Array.from(charts.get('test-sweep-absorber-history').bounds),[0,1000,0,1]);
   assert.equal(requests.length,requestCount,'Window changes redraw sweeps without numerical requests');
+  await timer();
+  assert.equal(requests.length,requestCount,'Visible idle test bench must make no periodic requests');
+  testStatus='running';await context.DiodeBeamTest.refresh();
+  let beforePoll=requests.length;
+  await timer();assert.equal(requests.length,beforePoll+2,'Running test must keep refreshing');
+  testStatus='paused';await timer();
+  beforePoll=requests.length;await timer();
+  assert.equal(requests.length,beforePoll,'Test completion must stop background requests');
+  sweepResponse={...sweepResponse,status:'running'};await context.DiodeBeamTest.refresh();
+  beforePoll=requests.length;await timer();
+  assert.equal(requests.length,beforePoll+2,'Sweep must refresh while the individual test is paused');
+  sweepResponse={...sweepResponse,status:'complete'};await timer();
+  beforePoll=requests.length;await timer();
+  assert.equal(requests.length,beforePoll,'Finished sweep must stop background requests');
   console.log('Beam test controls PASS: editor settings, pulse alignment, scaling and original-pulse overlay');
 })().catch(error=>{console.error(error);process.exitCode=1;});

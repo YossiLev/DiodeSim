@@ -366,3 +366,16 @@ normalized saturation scales. These are conversion-based units: the choice C=1
 and a tuned saturation scale do not establish experimental calibration or repair
 carrier–photon energy conservation. No C/native rebuild is required for this feature;
 restart Python server and hard-refresh browser.
+
+
+## Idle browser communication
+
+The browser checks progress once per second only while a calculation is active.
+Main simulation and main parameter sweeps are checked independently. The single-
+pulse test bench stops periodic requests when both its test and sweep are idle,
+paused or finished, even when that tab is visible. Button actions and display
+changes still fetch their required data; opening the test tab refreshes it once.
+Starting/advancing/resuming work automatically resumes progress updates, and the
+final results are fetched before polling stops. Refreshing the page checks current
+server state. Changes made from another window are not automatically detected
+while this window is idle. No C rebuild is required; refresh the browser.

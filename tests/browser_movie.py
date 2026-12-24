@@ -223,6 +223,14 @@ def main():
     assert not evaluate('document.getElementById("test-sweep-export").disabled')
     assert evaluate('DiodeBeamTest.getState().step')==34
     assert evaluate('state.snapshot.step')==main_step
+    wait('!busy && !polling && state.status==="paused" && DiodeBeamTest.getSweep().status==="complete"')
+    # A visible but finished bench must leave the network quiet, including the
+    # independent main-run and main-sweep polling loops.
+    time.sleep(.3)
+    evaluate('globalThis.idleRequests=[];globalThis.idleObserver=new PerformanceObserver(list=>{for(const e of list.getEntries())if(new URL(e.name).pathname.startsWith("/api/"))idleRequests.push(e.name);});idleObserver.observe({entryTypes:["resource"]})')
+    time.sleep(2.2)
+    assert evaluate('idleRequests')==[], evaluate('idleRequests')
+    evaluate('idleObserver.disconnect()')
     for width in [1700,1100,390]:
         call("Emulation.setDeviceMetricsOverride", {"width":width,"height":1200,"deviceScaleFactor":1,"mobile":False})
         assert not evaluate('document.documentElement.scrollWidth>innerWidth+2'), width

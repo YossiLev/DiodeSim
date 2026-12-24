@@ -25,7 +25,7 @@ function showContinueChanges(){
     : "Continue preserves the current state. Six marked operating parameters can be edited in Setup and applied on Continue.";
 }
 let defaults, draft, state, saved = [], comparison = null, polling = false, busy = false;
-let fixedMapPeak = null, studyState = null, diodeMoment = "0";
+let fixedMapPeak = null, studyState = null, diodeMoment = "0", pendingStudyAction = null;
 const titles = {overview:"Cavity overview",diode:"Inside the diode",diagnostics:"Output diagnostics",setup:"Experiment setup",studies:"Sweeps & comparison",optics:"Optics test bed",beamtest:"Single-pulse test bench"};
 
 // This browser preference is independent of simulation configuration/checkpoints.
@@ -579,7 +579,11 @@ $("fixed-scale").onchange=()=>{fixedMapPeak=$("fixed-scale").checked&&state?.sna
 bind("export-traces",async()=>{if(!state?.snapshot)throw new Error("No numerical state");download("diodesim-traces.json",state.snapshot);});
 
 async function refreshStudy(){
-  const study=await api("/api/study");studyState=study;renderCalculationStatus();if(!$("sweep-status"))return;
+  const study=await api("/api/study");studyState=study;
+  const terminal=["complete","stopped","error"].includes(study.status);
+  if(terminal||(pendingStudyAction==="pause"&&study.status==="paused")||
+      (pendingStudyAction==="resume"&&study.status==="running"))pendingStudyAction=null;
+  renderCalculationStatus();if(!$("sweep-status"))return;
   $("sweep-status").textContent=`${study.status} · ${(study.completed||[]).length} / ${study.total||0} jobs · current job ${fmt((study.job_fraction||0)*100,1)}%`;
   const body=$("sweep-results");body.replaceChildren();for(const job of study.completed||[]){const tr=document.createElement("tr");for(const text of [job.value,job.seed,job.status,job.run?fmt(job.run.metrics.output_energy_pj??job.run.metrics.output_energy_au*(job.run.config.power_density_scale??1)):job.error]){const td=document.createElement("td");td.textContent=text;tr.append(td);}body.append(tr);}
 }
@@ -602,12 +606,21 @@ bind("start-sweep",async()=>{
   const plan={config:readDraft(),parameter:$("sweep-parameter").value,start:Number($("sweep-start").value),stop:Number($("sweep-stop").value),step:Number($("sweep-step").value),replicates:Number($("sweep-replicates").value),roundtrips:Number($("sweep-rt").value),independent_seeds:$("sweep-independent").checked};
   const result=await api("/api/sweep",plan);message(`Started a ${result.jobs}-job sweep in a separate worker.`);await refreshStudy();
 });
-for(const [id,actionName]of [["pause-sweep","pause"],["resume-sweep","resume"],["stop-sweep","stop"]])bind(id,async()=>{await api(`/api/study/${actionName}`,{});await refreshStudy();});
+for(const [id,actionName]of [["pause-sweep","pause"],["resume-sweep","resume"],["stop-sweep","stop"]])bind(id,async()=>{await api(`/api/study/${actionName}`,{});pendingStudyAction=actionName;await refreshStudy();});
 bind("export-sweep",async()=>{if(!studyState?.plan)throw new Error("No sweep to export");download("diodesim-sweep.json",studyState);});
 bind("compare",async()=>{if(!$("compare-a").value||!$("compare-b").value)throw new Error("Save two runs before comparing");comparison=await Promise.all([$("compare-a").value,$("compare-b").value].map(id=>api(`/api/runs/${id}`)));const [a,b]=comparison;$("compare-a-title").textContent=a.info.label;$("compare-b-title").textContent=b.info.label;const differences=Object.keys(a.info.config).filter(k=>JSON.stringify(a.info.config[k])!==JSON.stringify(b.info.config[k])).map(k=>`${k}: ${JSON.stringify(a.info.config[k])} → ${JSON.stringify(b.info.config[k])}`);$("config-diff").textContent=`A: RT ${a.info.roundtrip}, ${a.info.solver}\nB: RT ${b.info.roundtrip}, ${b.info.solver}\nDifferences:\n${differences.join("\n")||"None"}`;drawComparison();});
 bind("export-comparison",async()=>{if(!comparison)throw new Error("Select and compare runs first");download("diodesim-comparison.json",comparison);});
 
 window.addEventListener("hashchange",view);window.addEventListener("resize",()=>requestAnimationFrame(drawAll));
-async function poll(){if(polling)return;polling=true;try{await refreshState();await refreshStudy();}catch(e){$("connection").textContent="Disconnected";$("connection").className="badge amber";}finally{polling=false;}}
+async function poll(){
+  if(polling)return;
+  const mainActive=["starting","running","recording"].includes(state?.status);
+  const studyActive=pendingStudyAction||["starting","running","pausing"].includes(studyState?.status);
+  if(!mainActive&&!studyActive)return;
+  polling=true;
+  try{if(mainActive)await refreshState();if(studyActive)await refreshStudy();}
+  catch(e){$("connection").textContent="Disconnected";$("connection").className="badge amber";}
+  finally{polling=false;}
+}
 view();
 (async()=>{try{const d=await api("/api/defaults");defaults=d.config;restoreSetupEditors(defaults);showEstimate(d.derived);await refreshState();if(state.snapshot){restoreSetupEditors(state.snapshot.config,false);}await refreshRuns();view();await refreshStudy();setInterval(poll,1000);}catch(e){message(e.message,true);}})();

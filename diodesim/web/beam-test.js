@@ -217,7 +217,7 @@
   }
   globalThis.DiodeBeamTest={redraw,refresh,getState:()=>snapshot,getSweep:()=>sweep};
   window.addEventListener("hashchange",()=>{if(shown())refresh().catch(e=>message(e.message,true));});
-  setInterval(()=>{if(shown()||status==="running"||sweep.status==="running")refresh().catch(e=>message(e.message,true));},1000);
+  setInterval(()=>{if(status==="running"||sweep.status==="running")return refresh().catch(e=>message(e.message,true));},1000);
   if(shown())refresh().catch(e=>message(e.message,true));
   controls();
 })();
