@@ -1,4 +1,4 @@
-/* Browser geometry workbench; explicit staging changes only the new-run draft. */
+/* Browser geometry workbench; valid edits update the setup draft automatically. */
 (function() {
   "use strict";
   const M=globalThis.DiodeOptics, $=id=>document.getElementById(id), key="diodesim.optics.v1";
@@ -172,22 +172,18 @@
     const range=visibleRange(),slow=maxRadius("slow",range)*1.15,fast=maxRadius("fast",range)*1.15;
     draw("slow",range,config.sharedScale?Math.max(slow,fast):slow);draw("fast",range,config.sharedScale?Math.max(slow,fast):fast);
   }
-  function update() {
+  function update(notify=true) {
     sync();
     try {result=M.calculate(config);$("optics-error").hidden=true;summary();renderKey="";redraw();
       try{localStorage.setItem(key,JSON.stringify(config));}catch{/* Still usable without storage. */}
+      if(notify)globalThis.opticsChanged?.(structuredClone(config),$("optics-keep-temporal").checked);
     }catch(error){$("optics-error").hidden=false;$("optics-error").textContent=error.message+" Drawing retains the last valid geometry.";}
   }
   for(const [id,path]of [["optics-return","showReturn"],["optics-shared-scale","sharedScale"]])$(id).onchange=()=>{config[path]=$(id).checked;update();};
   $("optics-aspect").onchange=()=>{config.aspect=$("optics-aspect").value;update();};
   $("optics-viewport").onchange=()=>{config.view=$("optics-viewport").value;update();};
   $("optics-near").oninput=()=>{config.nearMm=Number($("optics-near").value);update();};
-  $("optics-apply").onclick=async()=>{
-    const button=$("optics-apply");button.disabled=true;
-    try {M.validate(config);await globalThis.applyOpticsToSimulationDraft(structuredClone(config),$("optics-keep-temporal").checked);}
-    catch(error){$("optics-error").hidden=false;$("optics-error").textContent="Could not stage geometry: "+error.message;}
-    finally{button.disabled=false;}
-  };
+  $("optics-keep-temporal").onchange=update;
   $("optics-reset").onclick=()=>{config=M.defaults();build();update();};
   $("optics-copy-left").onclick=()=>{config.right=structuredClone(config.left);build();update();};
   $("optics-save").onclick=()=>{
@@ -197,6 +193,7 @@
     try {const file=e.target.files[0];if(!file)return;if(file.size>100000)throw Error("Optics file is too large.");const imported=M.validate(JSON.parse(await file.text()));M.calculate(imported);config=imported;build();update();}
     catch(error){$("optics-error").hidden=false;$("optics-error").textContent="Could not load optics: "+error.message;}finally{e.target.value="";}
   };
-  globalThis.DiodeOpticsUI={redraw,getConfig:()=>structuredClone(config),getResult:()=>result};
+  globalThis.DiodeOpticsUI={redraw,getConfig:()=>structuredClone(config),getResult:()=>result,
+    setConfig(next,notify=true){const checked=M.validate(structuredClone(next));M.calculate(checked);config=checked;build();update(notify);}};
   build();update();
 })();

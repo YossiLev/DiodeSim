@@ -58,7 +58,7 @@ function download(name, value) { const url=URL.createObjectURL(new Blob([JSON.st
 function scalarInput(id, label, hint="", step="any") {
   const outer=document.createElement("div"), l=document.createElement("label"), input=document.createElement("input");
   l.htmlFor=`config-${id}`;l.textContent=label;input.id=l.htmlFor;input.dataset.config=id;input.type="number";input.step=step;
-  input.value=draft[id];input.addEventListener("input",()=>{draft[id]=Number(input.value);showContinueChanges();});outer.append(l,input);
+  input.value=draft[id];input.addEventListener("input",()=>{draft[id]=Number(input.value);syncSetupToOptics(id);showContinueChanges();});outer.append(l,input);
   if(continuableParameters[id])hint=(hint?hint+" · ":"")+"Applies on Continue; preserves simulation state";
   if(hint){const p=document.createElement("p");p.className="hint";p.textContent=hint;outer.append(p);}return outer;
 }
@@ -90,7 +90,7 @@ function buildForm() {
         d.append(l,s,hint);holder.append(d);
       }else if(key==="temporal_filter_enabled"){
         const d=document.createElement("div"),l=document.createElement("label"),select=document.createElement("select");l.htmlFor="config-temporal-filter";l.textContent=label;select.id=l.htmlFor;
-        select.add(new Option("Enabled: current GDD and bandwidth","true"));select.add(new Option("Bypassed: spatial optics still active","false"));select.value=String(draft.temporal_filter_enabled!==false);select.onchange=()=>{draft.temporal_filter_enabled=select.value==="true";};d.append(l,select);holder.append(d);
+        select.add(new Option("Enabled: current GDD and bandwidth","true"));select.add(new Option("Bypassed: spatial optics still active","false"));select.value=String(draft.temporal_filter_enabled!==false);select.onchange=()=>{draft.temporal_filter_enabled=select.value==="true";$("optics-keep-temporal").checked=draft.temporal_filter_enabled;};d.append(l,select);holder.append(d);
       }else if(key==="orientation"){
         const d=document.createElement("div"),l=document.createElement("label"),s=document.createElement("select");l.textContent=label;l.htmlFor="config-orientation";s.id=l.htmlFor;
         for(const [value,text] of [["absorber_right","Gain → absorber (SA on right)"],["absorber_left","Absorber → gain (SA on left)"]]){const o=new Option(text,value);s.add(o);}
@@ -101,8 +101,7 @@ function buildForm() {
   syncOrientationControls();
   showContinueChanges();
   const linked=!!draft.optics_geometry;
-  $("geometry-draft-status").textContent=linked?`New-run draft uses Optics geometry: left mirror ${draft.optics_geometry.left.mirror_mm} mm, right mirror ${draft.optics_geometry.right.mirror_mm} mm from their facets. Mirror distances set delays; slow-axis ABCD sets arm propagation.`:"New-run draft uses the legacy frequency/collision and B/C controls. Stage geometry from Optics test bed to use physical mirror distances and ABCD maps.";
-  $("unlink-geometry").hidden=!linked;
+  $("geometry-draft-status").textContent=linked?`Setup follows Optics automatically: left mirror ${draft.optics_geometry.left.mirror_mm} mm, right mirror ${draft.optics_geometry.right.mirror_mm} mm from their facets. Mirror distances set delays; slow-axis ABCD sets arm propagation. Start new run applies geometry changes.`:"Optics is loading. Current optical geometry will be included automatically.";
   if(linked){
     const g=draft.optics_geometry,L=draft.gain_length_mm+draft.absorber_length_mm,ng=draft.group_index,op=(g.left.mirror_mm+g.right.mirror_mm+ng*L)/2-g.left.mirror_mm;
     $("config-fundamental_mhz").value=1e6/(2*(g.left.mirror_mm+g.right.mirror_mm+ng*L)/.299792458);
@@ -127,7 +126,7 @@ function view() {
   document.querySelectorAll(".view").forEach(n=>n.hidden=n.id!==current);
   document.querySelectorAll(".nav a").forEach(n=>{n.classList.toggle("active",n.hash===`#${current}`);if(n.hash===`#${current}`)n.setAttribute("aria-current","page");else n.removeAttribute("aria-current");});
   document.body.classList.toggle("optics-view",current==="optics");
-  $("workspace-subtitle").textContent=current==="optics"?"Gaussian optical geometry · stage for a new simulation run":"Actual numerical state · provisional physics · no prescribed pulse count";
+  $("workspace-subtitle").textContent=current==="optics"?"Gaussian optical geometry · automatically linked to Setup":"Actual numerical state · provisional physics · no prescribed pulse count";
   $("view-title").textContent=titles[current];requestAnimationFrame(drawAll);
 }
 function canvasContext(canvas) {
@@ -424,7 +423,7 @@ function render(){
   $("backend-version").textContent=s.solver+" · "+engine+" · complex128 / float64";
   $("mirror-description").textContent=(c.optics_geometry&&c.arm_mode==="full")?"Mirror profiles use the configured facet-to-mirror ABCD maps and separate lateral grids. Their averaging window follows the outgoing facet samples, not a half-arm arrival-time trace. The temporal grating/filter remains lumped into the full left-arm return.":"Mirror profiles assume symmetric half-arm B/C maps. Exact laboratory camera planes require a calibrated optical prescription.";
   for(const side of ["left","right"]){const option=$("observation").querySelector(`[value="${side}_mirror"]`);option.textContent=`${side==="left"?"Left":"Right"} mirror · ${c.optics_geometry&&c.arm_mode==="full"?"one-way ABCD projection":"effective midpoint proxy"}`;}
-  $("arm-model-description").textContent=c.arm_mode==="delay_only"?"Delay-only speed test: spatial maps, temporal filtering and mirror loss are bypassed. Linked geometry still sets arm travel times.":c.optics_geometry?"Active run uses full slow-axis ABCD maps from lens/mirror geometry; draft changes apply on Start new run.":"Restricted B-then-C paraxial maps unless optical geometry is staged.";
+  $("arm-model-description").textContent=c.arm_mode==="delay_only"?"Delay-only speed test: spatial maps, temporal filtering and mirror loss are bypassed. Linked geometry still sets arm travel times.":c.optics_geometry?"Active run uses full slow-axis ABCD maps from lens/mirror geometry; draft changes apply on Start new run.":"Restricted B-then-C paraxial maps for legacy saved runs.";
   if(s.spatial_warnings?.length)$("model-notice").textContent+=" "+s.spatial_warnings.join(" ");
   const facts=[["Current / reverse bias",`${c.gain_current_a} A / ${c.absorber_bias_v} V`],["Gain / absorber cells",`${d.gain_cells} / ${d.absorber_cells}`],["Master seed",c.seed],["Left / right arm delay",`${fmt(d.left_delay_ps)} / ${fmt(d.right_delay_ps)} ps`],["Actual sampled fundamental",`${fmt(d.actual_fundamental_mhz,5)} MHz`]];
   const holder=$("state-facts");holder.replaceChildren();for(const [a,b]of facts){const row=document.createElement("div");row.className="smallstat";const k=document.createElement("span"),v=document.createElement("strong");k.textContent=a;v.textContent=b;row.append(k,v);holder.append(row);}
@@ -452,7 +451,13 @@ function graphicsInterval(){
   if(!Number.isInteger(value)||value<1||value>100)throw new Error("Enter a graphics update interval from 1 to 100 round trips");
   return value;
 }
-function readDraft(){const result={...draft};for(const n of document.querySelectorAll("[data-config]")){if(!n.value.trim())throw new Error("Fill every numerical configuration field");result[n.dataset.config]=Number(n.value);}return result;}
+function readSetupFields(){const result={...draft};for(const n of document.querySelectorAll("[data-config]")){if(!n.value.trim())throw new Error("Fill every numerical configuration field");result[n.dataset.config]=Number(n.value);}return result;}
+function readDraft(){
+  const source=readSetupFields();
+  const optics=globalThis.DiodeOptics.validate(globalThis.DiodeOpticsUI.getConfig());
+  globalThis.DiodeOptics.calculate(optics);
+  return {...configurationWithOptics(source,optics,source.temporal_filter_enabled),arm_mode:source.arm_mode};
+}
 function showEstimate(d){$("grid-estimate").textContent=`Δt = ${fmt(d.dt_ps,5)} ps · Δz = ${fmt(d.dz_um,3)} μm · ${d.temporal_substeps||1} time samples / section\n${d.gain_cells} gain + ${d.absorber_cells} absorber cells\n${d.roundtrip_steps.toLocaleString()} samples / round trip\nApproximate main state: ${fmt(d.estimated_state_mb,1)} MB (workspace adds overhead)`;}
 function selectedRun(){const id=$("saved-runs").value;if(!id)throw new Error("Save or import a checkpoint first");return id;}
 function configurationWithOptics(source,optics,keepTemporal) {
@@ -463,20 +468,61 @@ function configurationWithOptics(source,optics,keepTemporal) {
     wavelength_nm:optics.wavelengthNm,group_index:optics.diodeGroupIndex,gain_length_mm:optics.diodeLengthMm*(1-ratio),absorber_length_mm:optics.diodeLengthMm*ratio,
     stripe_width_um:optics.apertureSlowUm,window_width_um:Math.max(source.window_width_um,optics.apertureSlowUm*1.5)};
 }
+// Overlay partial files without resetting fields that are absent. Arrays are complete values.
+function mergeSetupPatch(base,patch){
+  if(!patch||typeof patch!=="object"||Array.isArray(patch))throw Error("Setup must be a JSON object.");
+  const result={...base};
+  for(const [key,value] of Object.entries(patch)){
+    if(["__proto__","constructor","prototype"].includes(key))throw Error("Invalid setup field.");
+    result[key]=value&&typeof value==="object"&&!Array.isArray(value)
+      ?mergeSetupPatch(base?.[key],value):value;
+  }
+  return result;
+}
+function opticsFromConfiguration(source,base){
+  const optics=structuredClone(base);
+  optics.wavelengthNm=source.wavelength_nm;
+  optics.diodeLengthMm=source.gain_length_mm+source.absorber_length_mm;
+  optics.diodeGroupIndex=source.group_index;
+  optics.apertureSlowUm=source.stripe_width_um;
+  if(source.optics_geometry)for(const side of ["left","right"]){
+    const arm=source.optics_geometry[side];
+    optics[side].mirrorMm=arm.mirror_mm;
+    optics[side].lenses=arm.lenses.map(l=>({type:l.type,axis:l.axis,positionMm:l.position_mm,focalMm:l.focal_mm}));
+  }
+  return optics;
+}
+function setupImport(data,source,optics){
+  if(!data||typeof data!=="object"||Array.isArray(data))throw Error("Setup must be a JSON object.");
+  const joint=Object.hasOwn(data,"config")||Object.hasOwn(data,"optics");
+  if(joint&&data.format!==undefined&&(data.format!=="diodesim-setup"||data.version!==1))throw Error("Unrecognized setup file format.");
+  const config=mergeSetupPatch(source,joint?(data.config??{}):data);
+  const nextOptics=globalThis.DiodeOptics.validate(mergeSetupPatch(opticsFromConfiguration(config,optics),joint?(data.optics??{}):{}));
+  globalThis.DiodeOptics.calculate(nextOptics);
+  return {config:{...configurationWithOptics(config,nextOptics,config.temporal_filter_enabled),arm_mode:config.arm_mode},optics:nextOptics};
+}
+function syncSetupToOptics(key){
+  if(!globalThis.DiodeOpticsUI||!["wavelength_nm","gain_length_mm","absorber_length_mm","group_index","stripe_width_um"].includes(key))return;
+  try{globalThis.DiodeOpticsUI.setConfig(opticsFromConfiguration(readSetupFields(),globalThis.DiodeOpticsUI.getConfig()),false);}
+  catch{/* Keep incomplete numeric edits editable; validation reports errors on use. */}
+}
 globalThis.testConfigurationFromEditors=function() {
   if(!draft||!globalThis.DiodeOpticsUI)throw Error("Wait for Setup and Optics to finish loading.");
-  const optics=globalThis.DiodeOptics.validate(globalThis.DiodeOpticsUI.getConfig());
-  const source=readDraft();
-  const next=configurationWithOptics(source,optics,$("optics-keep-temporal").checked);
-  // Keep the explicit Setup bypass available for propagation/speed comparisons.
-  next.arm_mode=source.arm_mode;
-  return next;
+  return readDraft();
 };
-globalThis.applyOpticsToSimulationDraft=async function(optics, keepTemporal) {
-  if(!draft)throw Error("Wait for the server configuration before staging optics.");
-  const checked=await api("/api/validate",{config:configurationWithOptics(readDraft(),optics,keepTemporal)});draft=checked.config;buildForm();showEstimate(checked.derived);
-  location.hash="setup";
-  message("Optical geometry staged for the next new run. Mirror distances set delays, full slow-axis ABCD propagates the fields, and mirror profiles use one-way ABCD. Wavelength, group index, chip length (gain/absorber ratio preserved) and stripe width were copied. Source waist/divergence and assumed pulse spacing do not seed or constrain the simulation. Click Start new run to apply.");
+globalThis.opticsChanged=function(optics,keepTemporal){
+  if(!draft)return;
+  const source=readSetupFields();
+  draft={...configurationWithOptics(source,optics,keepTemporal),arm_mode:source.arm_mode};
+  buildForm();
+};
+function restoreSetupEditors(source,restoreGeometry=true){
+  draft={...source};buildForm();
+  $("optics-keep-temporal").checked=draft.temporal_filter_enabled;
+  if(globalThis.DiodeOpticsUI){
+    const optics=restoreGeometry&&source.optics_geometry?opticsFromConfiguration(source,globalThis.DiodeOpticsUI.getConfig()):globalThis.DiodeOpticsUI.getConfig();
+    globalThis.DiodeOpticsUI.setConfig(optics);
+  }
 };
 async function analyze(){await api("/api/analyze",{m2:$("m2").checked,compression_gdd_ps2:Number($("compressor").value)});}
 
@@ -500,15 +546,23 @@ bind("pause",async()=>{await api("/api/pause",{});message("Pause requested at th
 bind("checkpoint",async()=>{const info=await api("/api/checkpoint",{label:$("checkpoint-label").value||"Saved run"});await refreshRuns();$("saved-runs").value=info.id;message("Checkpoint saved, including all random-generator states.");});
 $("show-saved").onclick=()=>{$("saved-panel").open=!$("saved-panel").open;};
 bind("refresh-runs",refreshRuns);
-bind("load-checkpoint",async()=>{await api("/api/load",{id:selectedRun()});await refreshState();draft={...state.snapshot.config};buildForm();fixedMapPeak=null;message("Checkpoint restored. Continue advances from its saved state.");});
+bind("load-checkpoint",async()=>{await api("/api/load",{id:selectedRun()});await refreshState();restoreSetupEditors(state.snapshot.config);fixedMapPeak=null;message("Checkpoint restored. Continue advances from its saved state.");});
 bind("download-checkpoint",async()=>{const id=selectedRun();const a=document.createElement("a");a.href=`/api/checkpoints/${id}`;a.download=`diodesim-${id}.npz`;a.click();});
-$("import-checkpoint").onchange=e=>action(async()=>{const f=e.target.files[0];if(!f)return;if(f.size>200000000)throw new Error("Portable checkpoint upload limit is 200 MB");await api("/api/import",await f.arrayBuffer(),true);await refreshState();draft={...state.snapshot.config};buildForm();await refreshRuns();fixedMapPeak=null;message("Portable checkpoint imported and restored.");e.target.value="";});
+$("import-checkpoint").onchange=e=>action(async()=>{const f=e.target.files[0];if(!f)return;if(f.size>200000000)throw new Error("Portable checkpoint upload limit is 200 MB");await api("/api/import",await f.arrayBuffer(),true);await refreshState();restoreSetupEditors(state.snapshot.config);await refreshRuns();fixedMapPeak=null;message("Portable checkpoint imported and restored.");e.target.value="";});
 bind("validate",async()=>{const v=await api("/api/validate",{config:readDraft()});showEstimate(v.derived);message("Draft configuration is valid; the current simulation is unchanged.");});
 bind("regenerate-seed",async()=>{const value=new Uint32Array(1);crypto.getRandomValues(value);draft.seed=value[0];$("config-seed").value=draft.seed;message("New draft seed selected. Start new run to use it; Continue preserves the current streams.");});
-bind("save-config",async()=>{const v=await api("/api/validate",{config:readDraft()});download("diodesim-config.json",v.config);});
-$("import-config").onchange=e=>action(async()=>{const f=e.target.files[0];if(!f)return;const config=JSON.parse(await f.text());const v=await api("/api/validate",{config});draft=v.config;buildForm();showEstimate(v.derived);message("Configuration loaded as a draft. Start new run to apply it.");e.target.value="";});
-bind("unlink-geometry",async()=>{draft.optics_geometry=null;buildForm();message("Legacy arm model selected for the next new run. Existing state is unchanged.");});
-bind("reset-draft",async()=>{draft={...defaults};buildForm();message("Draft restored to defaults. Current run is unchanged.");});
+bind("save-config",async()=>{const config=readDraft(),optics=globalThis.DiodeOpticsUI.getConfig();const v=await api("/api/validate",{config});download("diodesim-setup.json",{format:"diodesim-setup",version:1,config:v.config,optics});});
+$("import-config").onchange=e=>action(async()=>{
+  try{
+    const f=e.target.files[0];if(!f)return;if(f.size>1000000)throw Error("Setup file is too large.");
+    const next=setupImport(JSON.parse(await f.text()),readSetupFields(),globalThis.DiodeOpticsUI.getConfig());
+    const v=await api("/api/validate",{config:next.config});
+    draft=v.config;buildForm();$("optics-keep-temporal").checked=draft.temporal_filter_enabled;
+    globalThis.DiodeOpticsUI.setConfig(next.optics);showEstimate(v.derived);
+    message("Setup loaded, including supplied optics. Omitted fields were preserved. Start new run to apply it.");
+  }finally{e.target.value="";}
+});
+bind("reset-draft",async()=>{draft={...defaults};buildForm();$("optics-keep-temporal").checked=draft.temporal_filter_enabled;globalThis.DiodeOpticsUI.setConfig(globalThis.DiodeOptics.defaults());message("Setup and optics restored to defaults. Current run is unchanged.");});
 for(let i=0;i<3;i++)$("probe-x-"+i).oninput=()=>{$("probe-x-"+i).dataset.edited="true";};
 bind("apply-probes",async()=>{
   const inputs=Array.from({length:3},(_,i)=>$("probe-x-"+i));
@@ -556,4 +610,4 @@ bind("export-comparison",async()=>{if(!comparison)throw new Error("Select and co
 window.addEventListener("hashchange",view);window.addEventListener("resize",()=>requestAnimationFrame(drawAll));
 async function poll(){if(polling)return;polling=true;try{await refreshState();await refreshStudy();}catch(e){$("connection").textContent="Disconnected";$("connection").className="badge amber";}finally{polling=false;}}
 view();
-(async()=>{try{const d=await api("/api/defaults");defaults=d.config;draft={...defaults};buildForm();showEstimate(d.derived);await refreshState();if(state.snapshot){draft={...state.snapshot.config};buildForm();}await refreshRuns();view();await refreshStudy();setInterval(poll,1000);}catch(e){message(e.message,true);}})();
+(async()=>{try{const d=await api("/api/defaults");defaults=d.config;restoreSetupEditors(defaults);showEstimate(d.derived);await refreshState();if(state.snapshot){restoreSetupEditors(state.snapshot.config,false);}await refreshRuns();view();await refreshStudy();setInterval(poll,1000);}catch(e){message(e.message,true);}})();

@@ -1,6 +1,6 @@
 # DiodeSim — project and physics handoff
 
-Last updated: 2026-12-17 (Asia/Jerusalem).
+Last updated: 2026-12-24 (Asia/Jerusalem).
 
 ## Purpose and current stage
 
@@ -2653,3 +2653,57 @@ options. User server/runs and NOTES_TO_MYSELF.md were not modified.
 HTTP verification: all 12 server tests passed, including full-window sweep API
 and exported preset windows. Total targeted Python result: 75 passed. JS syntax
 and diff whitespace checks passed. Browser logs: /tmp/diodesim-movie-20261210-yo0r03pl.
+
+## Combined setup files and automatic optics link — 2026-12-24
+
+User requested a first transition stage: automatically consider Optics in Setup,
+one configuration download including both editors under a distinct filename,
+partial configuration loading, and continued support for separate Load optics.
+Implemented in browser code only; solver/API/C and numerical state formats unchanged.
+
+Experiment setup now offers “Download configuration + optics”, producing
+`diodesim-setup.json` with `{format:"diodesim-setup",version:1,config:{...},optics:{...}}`.
+`config` is server-validated; `optics` retains both axes, all lenses, source
+waist/divergence conventions, pulse spacing and drawing preferences. Both are
+captured together before async validation so intervening edits cannot mix versions.
+Load configuration accepts that format, legacy flat config objects and partial
+JSON. Supplied nested objects merge; arrays replace as units. Unspecified settings
+are preserved. Overlapping quantities in a supplied optics block determine the
+final optical geometry. Validate optics/calculation and server config before
+replacing either editor, retaining the previous setup on invalid uploads. The
+file input resets after success/failure. Unknown solver keys remain API errors.
+
+Removed the optics staging button and legacy unlink button. Every valid optical
+edit, reset, copy or separate optics-file load synchronizes Setup immediately.
+New runs, main sweeps, Create/reset test pulse and pulse sweeps all use a common
+readDraft path that reads current optics, validates geometry and builds full
+slow-axis maps. Invalid optics prevent starting/exporting a setup. Explicit
+Setup delay-only mode is preserved, as is the temporal-filter bypass. Setup and
+Optics filter selectors synchronize. Shared wavelength, chip length, group index
+and stripe width synchronize in either direction; Optics total-length changes
+preserve the current gain/absorber ratio. Setup-to-Optics synchronization suppresses
+callback rebuilds so typing does not replace the active Setup input.
+
+Separate Download optics and Load optics remain operational for this intermediate
+stage. Browser optics storage also remains; reloading preserves that working copy
+instead of overwriting edits with the last run's geometry. Explicit checkpoint
+restore populates geometry from the checkpoint; other optical drawing controls
+remain from the working copy. Setup imports/optics edits never modify running or
+paused fields. Start new run applies geometry; Continue still updates only the six
+supported operating parameters. Fast-axis geometry remains drawing-only.
+
+Updated README, HOW_TO_RUN and UI descriptions, removing staging instructions.
+All seven Node suites passed, including new combined-file round-trip, nested
+partial merge, legacy geometry, version validation and invalid optical-input
+checks. JS syntax and diff whitespace checks passed. Isolated browser smoke,
+optics and animation workflows passed. Browser coverage includes automatic draft
+updates, combined download and restore, partial current-only import, separate old
+optics import, shared Setup wavelength edits, working-copy reload, unchanged main
+state, new-run geometry application, responsive layouts and existing workflows.
+Browser logs: /tmp/diodesim-movie-20261210-w4ssugzd. No Python/C changes required
+additional numerical tests. User server/runs and NOTES_TO_MYSELF.md untouched.
+
+Activation: refresh browser (hard refresh if cached); no C rebuild or server restart
+required. Suggested next: use combined setup files for transfers; retain separate
+optics import until the user requests removal. No new outstanding issues; calibration
+and energy-conservation model questions in earlier notes remain open.

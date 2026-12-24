@@ -120,18 +120,36 @@ systemd-inhibit --what=idle:sleep --why="DiodeSim running" \
 
 ## Use the optical geometry in a simulation
 
-After updating, rebuild once with `.venv/bin/python -m diodesim.build_native`,
-restart the server, and refresh the browser. In **Optics test bed**, adjust each
-arm, then choose **Stage geometry for new simulation**. Review the copied chip
-parameters in Setup and click **Start new run**. Continue keeps the existing run.
+In **Optics test bed**, adjust either arm. Every valid edit automatically updates
+Experiment setup; there is no staging button. Review Setup and click **Start new
+run** to use the geometry. Existing runs retain their geometry on Continue.
+Single-pulse Create/reset and both sweep workflows use the current linked setup.
 
-Mirror distances now set arm delays; the frequency is a derived reading. Full
-slow-axis ABCD maps propagate returning fields, and one-way maps produce the
-mirror profiles on their own lateral scales. The left temporal grating/filter has
-an independent enable switch. Keep **Full spatial optics** selected to use the maps;
+Mirror distances set arm delays; frequency is a derived reading. Full slow-axis
+ABCD maps propagate returning fields, and one-way maps produce mirror profiles
+on their own lateral scales. The left temporal grating/filter has a synchronized
+enable switch in Setup and Optics. **Full spatial optics** uses the maps;
 **delay-only** remains the bypass speed test. Fast-axis optics stay in the test bed.
-Save a configuration or checkpoint to preserve the geometry across computers;
-the test bed's separate working copy is stored only in that browser unless exported.
+Wavelength, group index, total chip length and stripe width are shared between
+editors; changing chip length in Optics preserves the Setup gain/absorber ratio.
+Invalid optical geometry must be corrected before starting or downloading a setup.
+
+**Download configuration + optics** in Experiment setup saves **diodesim-setup.json**:
+a versioned object with `config` (simulation settings) and `optics` (the complete
+optics editor, including both axes, divergence, pulse-spacing and view settings).
+Use **Load configuration** in the same place to restore both. Legacy flat config
+JSON and partial JSON are accepted: supplied fields replace corresponding values,
+unspecified fields remain unchanged. Nested objects merge; supplied arrays replace
+whole arrays. For example, `{"gain_current_a": 6}` changes only current. A partial
+combined file such as `{"optics":{"left":{"mirrorMm":400}}}` changes one mirror.
+Supplied full optics determine overlapping geometry/shared optical quantities.
+
+Separate **Load optics** and **Download optics** still work during this transition.
+Loading an old optics file immediately updates the linked Setup. Browser storage
+still remembers the optics working copy; use the combined download to transfer
+the full setup to another computer. Checkpoints preserve numerical state and solver
+geometry; combined setup files also preserve the full optical drawing controls.
+Refresh the browser after updating; this change requires no C rebuild.
 
 
 ## Record pulse motion inside the diode
@@ -223,7 +241,7 @@ the browser for this feature; the native ABI remains11, with no new C rebuild.
 Open **07 Single-pulse test bench**. Set the shared power-density scale in Experiment setup, then fill the pulse
 definition, choose initial z/direction and interaction switches, and Create/reset.
 Each Create/reset reads the current Experiment setup and Optics editors directly;
-you do not need Start new run or Stage geometry first. It rebuilds the separate
+you do not need Start new run first. It rebuilds the separate
 test worker state with the current grid/material settings and lens/mirror geometry.
 Optics also supplies wavelength, group index, chip length (Setup section ratio
 preserved), stripe width and its temporal-filter checkbox. Setup controls the arm

@@ -132,17 +132,50 @@ def main():
     Path("/tmp/diodesim-optics-browser.png").write_bytes(base64.b64decode(screenshot["data"]))
     call("Page.reload", {"ignoreCache":True})
     wait('typeof DiodeOpticsUI!=="undefined" && DiodeOpticsUI.getConfig().left.lenses[0].focalMm===9')
-    # Explicit staging updates only the draft; new run makes geometry authoritative.
+    # Valid edits update the draft automatically; new run applies it.
     wait('typeof state!=="undefined" && !!state?.snapshot && !!draft')
     initial = evaluate('JSON.stringify({step:state.snapshot.step,config:state.snapshot.config})')
-    evaluate('document.getElementById("optics-keep-temporal").checked=false;document.getElementById("optics-apply").click()')
-    wait('!!draft?.optics_geometry && location.hash==="#setup"')
+    evaluate('document.getElementById("optics-keep-temporal").checked=false;document.getElementById("optics-keep-temporal").dispatchEvent(new Event("change"))')
+    wait('!!draft?.optics_geometry && draft.temporal_filter_enabled===false')
+    assert evaluate('location.hash')=='#optics'
+    assert not evaluate('!!document.getElementById("optics-apply")')
     assert evaluate('JSON.stringify({step:state.snapshot.step,config:state.snapshot.config})') == initial
     assert evaluate('draft.optics_geometry.left.mirror_mm') == 350
     assert evaluate('draft.optics_geometry.left.lenses[0].focal_mm') == 9
     assert evaluate('draft.temporal_filter_enabled') is False
     assert evaluate('document.getElementById("config-fundamental_mhz").disabled')
     assert evaluate('document.getElementById("config-left_b_m").disabled')
+    # Combined download round-trips all optics; partial config and legacy optics
+    # uploads preserve unrelated fields and synchronize without a staging action.
+    evaluate('globalThis.originalDownload=download;download=(name,value)=>{globalThis.setupDownload={name,value};};document.getElementById("save-config").click()')
+    wait('!!globalThis.setupDownload && !busy')
+    assert evaluate('setupDownload.name')=='diodesim-setup.json'
+    assert evaluate('setupDownload.value.format')=='diodesim-setup'
+    assert evaluate('setupDownload.value.optics.left.lenses[0].focalMm')==9
+
+    def upload_json(ident, expression):
+        evaluate(f'(()=>{{const e=document.getElementById({json.dumps(ident)}),dt=new DataTransfer();dt.items.add(new File([JSON.stringify({expression})],"test.json",{{type:"application/json"}}));e.files=dt.files;e.dispatchEvent(new Event("change",{{bubbles:true}}));}})()')
+
+    edit('opt-left-mirrorMm',380)
+    assert evaluate('draft.optics_geometry.left.mirror_mm')==380
+    upload_json('import-config','{gain_current_a:7}')
+    wait('draft.gain_current_a===7 && !busy')
+    assert evaluate('draft.optics_geometry.left.mirror_mm')==380
+    upload_json('import-config','setupDownload.value')
+    wait('draft.optics_geometry.left.mirror_mm===350 && !busy')
+    assert evaluate('JSON.stringify(DiodeOpticsUI.getConfig())===JSON.stringify(setupDownload.value.optics)')
+    upload_json('optics-load','({...setupDownload.value.optics,left:{...setupDownload.value.optics.left,mirrorMm:365}})')
+    wait('draft.optics_geometry.left.mirror_mm===365')
+    assert evaluate('DiodeOpticsUI.getConfig().left.mirrorMm')==365
+    upload_json('import-config','setupDownload.value')
+    wait('draft.optics_geometry.left.mirror_mm===350 && !busy')
+    edit('config-wavelength_nm',1065)
+    assert evaluate('DiodeOpticsUI.getConfig().wavelengthNm')==1065
+    assert evaluate('document.activeElement?.id')!='opt-wavelengthNm'
+    upload_json('import-config','setupDownload.value')
+    wait('draft.wavelength_nm===1064 && !busy')
+    assert evaluate('JSON.stringify({step:state.snapshot.step,config:state.snapshot.config})') == initial
+    evaluate('download=originalDownload')
     evaluate('draft.nx=16;draft.nz=20;buildForm();document.getElementById("increment").value="1";document.getElementById("new-run").click()')
     wait('state?.status==="paused" && state?.snapshot?.roundtrip===1 && !!state.snapshot.config.optics_geometry && !busy')
     assert evaluate('state.snapshot.derived.arm_source') == "optics"

@@ -361,9 +361,13 @@ Solid filled envelopes show outgoing light; dashed orange envelopes show the
 flat-mirror return. Whole-cavity and facet-region views support equal-mm geometry
 or explicitly enlarged transverse scales. Beam-size readings and round-trip ABCD
 matrices are available below the drawings. The test bed stores its own settings
-in the browser and exports/imports separate optics JSON files. Editing these controls
-leaves the running simulation unchanged. Use **Stage geometry for new simulation**,
-review the setup, then **Start new run** to apply it.
+in the browser. Valid edits automatically update Experiment setup; **Start new run**
+applies them to the simulation. Running fields and Continue retain their geometry.
+**Download configuration + optics** saves `diodesim-setup.json` containing versioned
+`config` and complete `optics` objects. **Load configuration** accepts combined files,
+legacy flat configurations, and partial JSON, preserving omitted fields. Separate
+optics download/load remains available; Load optics also updates Setup immediately.
+See HOW_TO_RUN.md for file examples and shared-field precedence.
 
 This is an ideal paraxial thin-lens investigation, with facet waists and M²=1.
 Physical opening dimensions and Gaussian mode diameter are distinct. The large
@@ -558,8 +562,7 @@ those modes. No C rebuild is required for this feature; restart and refresh.
 ### Independent single-pulse test bench
 
 Menu07 creates a separate, noise-free test state from the current Experiment
-setup and Optics editors on every Create/reset. Neither Start new run nor Stage
-geometry is required. Optics supplies current lenses/mirrors, wavelength, group
+setup and Optics editors on every Create/reset. Start new run is not required. Optics supplies current lenses/mirrors, wavelength, group
 index, chip length (preserving Setup gain/absorber ratio) and stripe width. Setup
 supplies grid/material parameters and the arm bypass mode; the Optics temporal
 filter checkbox is used. Invalid settings preserve the existing test. It does not pause, reset or otherwise mutate the main simulation.
