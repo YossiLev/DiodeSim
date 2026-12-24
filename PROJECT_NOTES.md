@@ -2739,3 +2739,31 @@ JS syntax and whitespace checks passed. Browser logs:
 Activation: refresh browser; no server restart or C rebuild. No outstanding issues
 introduced. Suggested next: normal test-bench use and confirm quiet idle server
 logs. Existing user edits, server/runs and NOTES_TO_MYSELF.md preserved.
+
+## Bulk / quantum-well / quantum-dot distinction — discussion 2026-12-24
+
+User asked whether the broad planar active region should be understood as quantum-
+well-like rather than quantum dots and whether equations are affected. Clarified:
+lateral width / optical mode height do not establish electronic confinement.
+Quantum wells require a nanometre-scale carrier-confining heterostructure in the
+vertical direction; a ~1 µm optical mode can overlap much thinner active layers.
+Bulk versus QW remains unverified pending the epitaxial layer stack; no evidence
+requires adopting QD-specific physics. Preserve the previously reported continuous
+InGaAs structure and do not silently classify it as QW.
+
+Reviewed solver.py and native engine: current single normalized N(x,z), saturable
+gain/absorption and amplitude-phase coupling are phenomenological, not an explicit
+QD capture/escape/level-occupancy model or a microscopic QW model. Bounded N alone
+does not establish a QD assumption. Field grids/diffraction need no automatic change.
+Device structure affects gain/absorption-vs-density/frequency, optical confinement,
+active thickness (sheet vs volume carrier density), recombination/transport,
+saturation, index response and recovery; these need measured or structure-derived
+parameters for quantitative calibration. Distributed carrier diffusion and ultrafast
+material response may require extensions if measurements demand them, independently
+of broad stripe geometry. No equations, parameters or code changed in this discussion.
+
+References consulted: University of Paderborn Optoelectronic Semiconductor Devices,
+lecture 9 (QW layer structure); Viktorov et al., Applied Physics Letters 88, 201102
+(2006), Model for mode locking in quantum dot lasers (QD carrier capture/escape).
+Next: obtain the growth stack / active layer thickness and QW count if present;
+continue gain/absorption/recovery calibration. Existing calibration limitations remain.
