@@ -186,9 +186,9 @@ class BeamTest:
             offset+=len(values)
         self.initial.flush()
 
-    def snapshot(self, x_um=0, shift_ps=0, view_ps=100):
+    def snapshot(self, x_um=0, shift_ps=0, view_ps=100, plot_shift_ps=0):
         s,c = self.solver,self.solver.config
-        if not math.isfinite(x_um) or abs(x_um)>c.window_width_um/2 or not math.isfinite(shift_ps) or not math.isfinite(view_ps) or view_ps<0:
+        if not math.isfinite(x_um) or abs(x_um)>c.window_width_um/2 or not math.isfinite(shift_ps) or not math.isfinite(view_ps) or view_ps<0 or not math.isfinite(plot_shift_ps):
             raise ValueError('Choose finite lineout coordinates inside the lateral window')
         ix = int(np.argmin(abs(s.x_um-x_um)))
         initial = np.asarray(self.initial[:,ix],dtype=float)*self.scale
@@ -202,13 +202,16 @@ class BeamTest:
         n=len(current); period=n*c.dt_ps
         axis=(np.arange(n)+.5)*c.dt_ps
         def curve(values, shift):
-            times=axis+shift
+            times=axis+shift+plot_shift_ps
             if view_ps:
                 times=self.center_ps+(times-self.center_ps+period/2)%period-period/2
                 chosen=np.flatnonzero(abs(times-self.center_ps)<=min(view_ps,period)/2)
                 chosen=chosen[np.argsort(times[chosen])]
             else:
                 chosen=np.arange(n)
+                if plot_shift_ps:
+                    times=times % period
+                    chosen=chosen[np.argsort(times)]
             if len(chosen)>2000:
                 keep={int(chosen[0]),int(chosen[-1])}
                 for block in np.array_split(chosen,500):
@@ -219,12 +222,23 @@ class BeamTest:
         iz=np.arange(c.nz)
         xsel=np.arange(c.nx)
         carriers=s.carriers[np.ix_(iz,xsel)]
+        chip_ps=c.length_mm*c.group_index/C_MM_PS
+        forward_order=('gain','absorber') if c.orientation=='absorber_right' else ('absorber','gain')
+        diode_sections=[]
+        for start,order,direction in ((0,forward_order,'right'),
+                (chip_ps+c.delay_steps[1]*c.dt_ps,forward_order[::-1],'left')):
+            for section in order:
+                end=start+getattr(c,section+'_length_mm')*c.group_index/C_MM_PS
+                diode_sections.append({'start_ps':start,'end_ps':end,'section':section,'direction':direction})
+                start=end
         return {'status':'paused','step':s.step_number,'dt_ps':c.dt_ps,'roundtrip_steps':c.roundtrip_steps,
                 'roundtrip_ps':n*c.dt_ps,'time_ps':s.step_number*c.dt_ps,'config':c.to_dict(),'spec':self.spec,
                 'test_options':s.test_options,'warnings':self.warnings,'initial_energy_pj':initial_energy,
                 'energy_pj':energy,'energy_ratio':energy/initial_energy,'requested_x_um':x_um,'actual_x_um':float(s.x_um[ix]),
                 'initial':curve(initial,0),'current':curve(current,shift_ps),
-                'center_ps':self.center_ps,'view_ps':view_ps,
+                'diode_sections':diode_sections,
+                'center_ps':self.center_ps,'view_ps':view_ps,'plot_shift_ps':plot_shift_ps,
+                'plot_bounds_ps':[self.center_ps-min(view_ps,period)/2,self.center_ps+min(view_ps,period)/2] if view_ps else [0,period],
                 'peak_shift_ps':float(((np.argmax(initial)-np.argmax(current))*c.dt_ps+period/2)%period-period/2),
                 'carriers':{'x_um':s.x_um[xsel].tolist(),'z_mm':s.z_mm[iz].tolist(),'values':carriers.tolist(),
                             'gain_mean':float(s.carriers[s.gain_mask].mean()),'absorber_mean':float(s.carriers[~s.gain_mask].mean())},
@@ -239,12 +253,12 @@ class BeamTest:
 
 def run_test_worker(commands, events, directory):
     signal.signal(signal.SIGINT,signal.SIG_IGN)
-    bench=None;target=None;x=shift=0.0;view=100.0
+    bench=None;target=None;x=shift=plot_shift=0.0;view=100.0
     def publish(kind='state'):
         data={'kind':kind,'status':'running' if target is not None else 'paused',
               'progress':{'step':bench.solver.step_number,'target_step':target} if bench else {}}
         if kind=='state':
-            data['snapshot']=bench.snapshot(x,shift,view) if bench else None
+            data['snapshot']=bench.snapshot(x,shift,view,plot_shift) if bench else None
         events.put(data)
     publish()
     try:
@@ -260,7 +274,7 @@ def run_test_worker(commands, events, directory):
                     if action=='initialize':
                         replacement=BeamTest(Configuration.from_dict(payload.get('config',{})),payload.get('pulse',{}),directory)
                         if bench:bench.close()
-                        bench=replacement;x=shift=0.0;view=100.0
+                        bench=replacement;x=shift=plot_shift=0.0;view=100.0
                     elif action=='advance':
                         steps=payload.get('steps')
                         if not bench or type(steps) is not int or not 1<=steps<=20_000_000:
@@ -271,7 +285,8 @@ def run_test_worker(commands, events, directory):
                         new_x=number(payload,'x_um',x,-bench.solver.config.window_width_um/2,bench.solver.config.window_width_um/2)
                         new_shift=number(payload,'shift_ps',shift,-1e9,1e9)
                         new_view=number(payload,'view_ps',view,0,1e9)
-                        x,shift,view=new_x,new_shift,new_view
+                        new_plot_shift=number(payload,'plot_shift_ps',plot_shift,-1e9,1e9)
+                        x,shift,view,plot_shift=new_x,new_shift,new_view,new_plot_shift
                     elif action=='pause':target=None
                     elif action!='inspect':raise ValueError('Unknown test command')
                     publish('progress' if target is not None else 'state')

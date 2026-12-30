@@ -1,6 +1,6 @@
 # DiodeSim — project and physics handoff
 
-Last updated: 2026-12-24 (Asia/Jerusalem).
+Last updated: 2026-12-30 (Asia/Jerusalem).
 
 ## Purpose and current stage
 
@@ -2767,3 +2767,123 @@ lecture 9 (QW layer structure); Viktorov et al., Applied Physics Letters 88, 201
 (2006), Model for mode locking in quantum dot lasers (QD carrier capture/escape).
 Next: obtain the growth stack / active layer thickness and QW count if present;
 continue gain/absorption/recovery calibration. Existing calibration limitations remain.
+
+## Single-pulse initial plot window — 2026-12-30
+
+Create/reset now applies the selected “Plot window around the original pulse”
+through the existing lineout API before refreshing the initial chart. The selector
+is preserved; lineout x and current-curve shift still reset to zero. This avoids
+showing the backend's default 100 ps window when another option is selected.
+No backend or numerical changes were needed.
+
+All seven Node suites, JavaScript syntax and diff whitespace checks passed.
+Regression coverage verifies initialization → selected lineout → chart refresh
+ordering for 20, 100, 500 ps and full cavity, including resets with nonzero x/shift.
+No new outstanding issues. Refresh the browser to activate; no server restart
+or C rebuild required. Suggested next: confirm the initial view with the preferred
+window during normal test-bench use.
+
+## Passive test peak-density increase — investigation 2026-12-30
+
+User observed a rising single-pulse lineout with gain/absorber disabled. Read-only
+inspection of the paused local test confirmed all three switches OFF, step550,
+1pJ input, energy0.9999989125pJ, x sampled at−3.515625µm. Isolated reproduction
+using its exact config/spec reproduced the center-line peak increase from
+0.001094519 to0.001234154 W/µm (~13%), while transverse-integrated peak power
+remained ~0.0938W (initial0.09394W). Lateral RMS width narrowed from34.06 to30.12µm.
+At step850, after diode exit, peak density0.001227292W/µm and energy remained
+0.9999989125pJ. Thus this observation is spatial redistribution, not net gain.
+
+Gain/absorber OFF removes their amplitude/phase response, while diffraction,
+arm ABCD optics and enabled GDD remain. Arm profiles are facet-referred and full
+arm transforms are lumped at return to the diode; profiles in an outgoing delay
+buffer stay fixed until the next lumped transform. This explains an apparent
+entrance change followed by a persistent higher lineout after exit. No automatic
+group-index power multiplier is applied. No source changes in this investigation;
+live simulation was not advanced or reset. Outstanding limitation: arm plots do
+not represent continuously evolving beam profiles between individual lenses.
+Suggested next: compare total energy and transverse-integrated power alongside
+local density when evaluating passive propagation.
+
+## Diode boundaries on the single-pulse chart — 2026-12-30
+
+User accepted the existing lumped-arm entrance step and explicitly requested
+leaving that propagation behavior unchanged. User then requested diode limits
+and the gain/absorber transition on the single-pulse comparison chart.
+
+Snapshots now export nominal physical diode-section intervals in travel-time ps
+for both rightward and leftward passages, using the active test configuration,
+group index, orientation and discretized right-arm delay. Each complete diode
+passage spans L*ng/c (58.37371666ps for5mm andng3.5). Section boundaries use the
+configured physical lengths; placement retains the existing section/substep-grid
+approximation of the pulse's unfolded cavity coordinates.
+
+Chart annotations shade gain pale teal and absorber pale violet, with vertical
+dashed facet/transition lines and direction labels where space permits. Bands
+repeat across the cavity seam and clip to the selected view without expanding
+its axes. Markers stay on the unshifted cavity axis when the current curve is
+shifted for comparison. The chart caption reports total diode transit time.
+No propagation, normalization, material switches or initial conditions changed.
+
+Verification:32 single-pulse Python tests passed (including4 new section-coordinate
+cases); all8 Node suites passed, including new chart-region coverage. JavaScript
+syntax and diff whitespace checks passed. An isolated server/headless Chrome check
+verified the58.37ps caption, wrapped marker labels, all plot windows, mobile redraw
+and zero JavaScript exceptions. Screenshot:/tmp/diodesim-diode-markers.png.
+User server/test state was read earlier but never advanced, reset or restarted.
+
+Activation: restart the Python server and refresh the browser to load the new
+snapshot metadata and client. No C rebuild. No new outstanding issues; existing
+lumped-arm visualization and physical-calibration limitations remain. Suggested
+next: inspect the marked diode in the100/500ps window during normal pulse stepping.
+
+## Whole-picture shift beside the plot window — 2026-12-30
+
+The plot-window selector now occupies half its control row. To its right,
+“Shift whole picture (ps)” accepts a signed numeric offset: positive moves right,
+negative moves left. Both comparison curves and the diode/section markers move
+together within fixed time-axis bounds. The additional current-curve shift remains
+independent; Align and Reset display shift still affect only that offset.
+Create/reset preserves the new whole-picture shift and selected window.
+
+The lineout API/worker accepts plot_shift_ps and snapshots return its applied
+value and plot_bounds_ps. The offset is applied before view selection and bounded
+display reduction, allowing samples outside the previous window to enter the view
+without losing fine detail. Full-cavity views wrap shifted samples at the seam.
+Physical diode-section metadata remains unchanged; browser markers add the common
+offset. Inputs share equal widths with aligned bottoms on desktop and mobile.
+Sweep charts and numerical evolution are unchanged. Updated HOW_TO_RUN.md.
+
+Verification:38 single-pulse Python cases and the targeted single-pulse HTTP test
+passed, including preservation across advancement and atomic invalid-input rejection.
+All8 Node suites, JavaScript syntax and diff whitespace checks passed. Isolated
+Chrome verified signed shifts of both peaks, fixed axes, unchanged step/energy,
+independent current shift/reset, all windows, equal adjacent control widths on
+desktop/mobile and no JavaScript errors. Live user server/test was untouched.
+
+Activation: restart the Python server and refresh the browser; no C rebuild.
+No new outstanding issues. Existing lumped-arm entrance behavior remains accepted
+and unchanged. Suggested next: use the common shift to position the diode/pulses,
+then the current-only shift to compare pulse shapes.
+
+## Additional plot windows — 2026-12-30
+
+Added50ps and250ps to the shared plot-window selector, keeping100ps as default.
+New sweeps retain bounded profiles for both additional presets, so the shared
+selector works after sweep completion as well as on the individual test chart.
+Existing independent/current and whole-picture shifts are unchanged. Older sweep
+profiles missing the selected preset now show the existing rerun guidance.
+Updated README/HOW_TO_RUN and existing control/profile/API checks.
+
+Verification:35 sweep Python tests, the pulse-sweep HTTP integration test, Node
+beam controls, JavaScript syntax and diff whitespace checks passed. No new
+outstanding issues. Restart the server and refresh the browser; rerun older sweeps
+to capture the added windows. No C rebuild or propagation changes.
+
+## Advance/inspect action placement — 2026-12-30
+
+Moved the existing Advance steps / Advance one round trip / Pause test button row
+to the bottom of the Advance and inspect card, below its statistics. Existing
+button IDs and behavior are preserved. Node beam-control checks and diff whitespace
+check passed. Refresh the browser to activate; no server restart needed.
+No outstanding issues or further work required for this placement change.

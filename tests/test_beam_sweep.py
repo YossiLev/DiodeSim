@@ -156,7 +156,7 @@ def test_profile_windows_preserve_fine_samples_and_full_cavity():
     line=np.random.default_rng(17).random(100001)
     line[2]=4  # Check wrapping across the cavity boundary as well.
     profile=pulse_profile(line,dt,0,0,100)
-    assert set(profile['windows'])=={'20','100','500','0'}
+    assert set(profile['windows'])=={'20','50','100','250','500','0'}
     for key,curve in profile['windows'].items():
         width=float(key) or len(line)*dt
         x=np.array(curve['x'])

@@ -261,13 +261,19 @@ def test_single_pulse_bench_isolated_incremental_and_readonly_lineouts(service):
     service('/api/test/advance',{'steps':19})
     one=wait_for(service,'/api/test/state',lambda s:s['status']=='paused' and s['snapshot']['step']==19)
     assert one['snapshot']['energy_ratio']==pytest.approx(1)
-    service('/api/test/lineout',{'x_um':80,'shift_ps':13,'view_ps':0})
+    service('/api/test/lineout',{'x_um':80,'shift_ps':13,'view_ps':0,'plot_shift_ps':-25})
     line=service('/api/test/state')
     assert line['snapshot']['step']==19
     assert line['snapshot']['requested_x_um']==80
+    assert line['snapshot']['plot_shift_ps']==-25
+    assert line['snapshot']['plot_bounds_ps']==[0,line['snapshot']['roundtrip_ps']]
     assert line['snapshot']['energy_pj']==one['snapshot']['energy_pj']
     service('/api/test/advance',{'steps':23})
     two=wait_for(service,'/api/test/state',lambda s:s['status']=='paused' and s['snapshot']['step']==42)
+    assert two['snapshot']['plot_shift_ps']==-25
+    with pytest.raises(urllib.error.HTTPError):
+        service('/api/test/lineout',{'x_um':0,'plot_shift_ps':True})
+    assert service('/api/test/state')['snapshot']==two['snapshot']
     assert two['snapshot']['initial_energy_pj']==original['snapshot']['initial_energy_pj']
     assert service('/api/state')['snapshot']==before
     with pytest.raises(urllib.error.HTTPError):
@@ -314,7 +320,7 @@ def test_single_pulse_sweep_isolated_results_stop_and_validation(service):
     assert all(r['energy_ratio']==pytest.approx(1) for r in energies['completed'])
     profiles=[r['profile'] for r in energies['completed']]
     assert all(len(p['x'])==len(p['y']) and 0 in p['x'] for p in profiles)
-    assert all(set(p['windows'])=={'20','100','500','0'} for p in profiles)
+    assert all(set(p['windows'])=={'20','50','100','250','500','0'} for p in profiles)
     assert all(p['x']==p['windows']['0']['x'] for p in profiles)
     assert max(profiles[2]['y'])/max(profiles[0]['y'])==pytest.approx(3)
     for point in energies['completed']:

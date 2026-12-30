@@ -134,7 +134,7 @@ function canvasContext(canvas) {
   const ratio=Math.min(devicePixelRatio||1,2);canvas.width=Math.round(rect.width*ratio);canvas.height=Math.round(rect.height*ratio);
   const ctx=canvas.getContext("2d");ctx.scale(ratio,ratio);return {ctx,w:rect.width,h:rect.height};
 }
-function chart(id, series, xlabel, ylabel="Normalized value", bounds=null, xGrid=null) {
+function chart(id, series, xlabel, ylabel="Normalized value", bounds=null, xGrid=null, regions=null) {
   const canvas=$(id),p=canvasContext(canvas);if(!p)return;const {ctx,w,h}=p,l=62*textScale,r=(series.some(a=>a.phase||a.carrier)?52:18)*textScale,t=28*textScale,b=44*textScale;
   let xmin=Infinity,xmax=-Infinity,ymin=Infinity,ymax=-Infinity;
   for(const a of series){for(const v of a.x||[]){if(Number.isFinite(v)){xmin=Math.min(xmin,v);xmax=Math.max(xmax,v);}}if(!a.phase&&!a.carrier)for(const v of a.y||[]){if(Number.isFinite(v)){ymin=Math.min(ymin,v);ymax=Math.max(ymax,v);}}}
@@ -164,6 +164,31 @@ function chart(id, series, xlabel, ylabel="Normalized value", bounds=null, xGrid
   ctx.fillStyle="#617c89";ctx.textAlign="left";ctx.fillText(ylabel,l,14*textScale);ctx.textAlign="center";ctx.fillText(xlabel,l+(w-l-r)/2,h-7*textScale);
   if(series.some(a=>a.phase||a.carrier)){ctx.textAlign="right";ctx.fillText(series.some(a=>a.phase)?"Phase (rad)":"Carrier N",w-5,14*textScale);}
   ctx.save();ctx.beginPath();ctx.rect(l,t,w-l-r,h-t-b);ctx.clip();
+  if(regions?.period_ps>0){
+    const period=regions.period_ps;
+    ctx.save();ctx.font=`${9*textScale}px system-ui`;ctx.textAlign="center";
+    for(const region of regions.sections){
+      const first=Math.ceil((xmin-region.end_ps)/period);
+      const last=Math.floor((xmax-region.start_ps)/period);
+      for(let copy=first;copy<=last;copy++){
+        const start=region.start_ps+copy*period,end=region.end_ps+copy*period;
+        const x1=l+(start-xmin)/(xmax-xmin)*plotWidth;
+        const x2=l+(end-xmin)/(xmax-xmin)*plotWidth;
+        const gain=region.section==="gain";
+        ctx.fillStyle=gain?"rgba(0,137,123,0.09)":"rgba(132,85,173,0.13)";
+        ctx.fillRect(x1,t,x2-x1,h-t-b);
+        ctx.strokeStyle=gain?"#50877e":"#8969a5";ctx.lineWidth=1;ctx.setLineDash([3,3]);
+        ctx.beginPath();ctx.moveTo(x1,t);ctx.lineTo(x1,h-b);ctx.moveTo(x2,t);ctx.lineTo(x2,h-b);ctx.stroke();
+        const label=(gain?"Gain":"Absorber")+(region.direction==="right"?" →":" ←");
+        const left=Math.max(l,x1),right=Math.min(w-r,x2);
+        if(right-left>ctx.measureText(label).width+8*textScale){
+          ctx.fillStyle=gain?"#386e65":"#76528f";
+          ctx.fillText(label,(left+right)/2,t+12*textScale);
+        }
+      }
+    }
+    ctx.restore();
+  }
   series.forEach((a,index)=>{
     ctx.strokeStyle=a.color||colors[index%3];ctx.lineWidth=1.7;ctx.setLineDash(a.phase||a.carrier||a.dashed?[6,4]:[]);ctx.beginPath();let started=false;
     for(let i=0;i<(a.x||[]).length;i++){

@@ -639,7 +639,7 @@ Completed pulse sweeps additionally retain a bounded final temporal lineout per
 point and overlay all final profiles in distinct colors, with parameter-value
 legend. Choose capture x before Start sweep. The shared “Plot window around the
 original pulse” selector also controls sweep pulse and N charts, before or after
-completion (20/100/500 ps or full window). Pulse profiles retain all four zoom
+completion (20/50/100/250/500 ps or full window). Pulse profiles retain all six zoom
 levels; older sweeps need rerunning to capture them. Profiles are centered
 on their own final peak with a common unnormalized intensity scale (W/µm); they are
 included in sweep JSON. No full per-point field state is retained, so past runs

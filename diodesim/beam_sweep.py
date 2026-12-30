@@ -85,7 +85,7 @@ def pulse_profile(line, dt, requested_x_um, actual_x_um, window_ps):
             selected = np.array(sorted(keep,key=lambda i:offsets[i]))
         return {'x':(offsets[selected]*dt).tolist(),'y':line[selected].tolist(),
                 'window_ps':width,'samples_in_window':count}
-    windows = {str(width):window_curve(width) for width in (20,100,500,0)}
+    windows = {str(width):window_curve(width) for width in (20,50,100,250,500,0)}
     selected_window = windows.get(str(window_ps))
     if selected_window is None:
         selected_window = window_curve(window_ps)

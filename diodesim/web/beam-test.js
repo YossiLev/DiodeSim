@@ -53,7 +53,7 @@
     finally{busy=false;controls();}
   }
   function read(id){const input=$(id);if(!input.value.trim())throw Error("Fill all test parameters.");const n=Number(input.value);if(!Number.isFinite(n))throw Error("Use finite test parameters.");return n;}
-  async function lineout(){await api("/api/test/lineout",{x_um:read("test-x"),shift_ps:read("test-shift"),view_ps:read("test-view")});}
+  async function lineout(){await api("/api/test/lineout",{x_um:read("test-x"),shift_ps:read("test-shift"),view_ps:read("test-view"),plot_shift_ps:read("test-plot-shift")});}
   function definition(){return {config:globalThis.testConfigurationFromEditors(),pulse:{
       duration_ps:read("test-duration"),width_um:read("test-width"),energy_pj:read("test-energy"),
       position_mm:read("test-position"),order:read("test-order"),
@@ -62,6 +62,7 @@
   $("test-create").onclick=()=>run(async()=>{
     await api("/api/test/initialize",definition());
     $("test-x").value="0";$("test-shift").value="0";
+    await lineout();
   });
   $("test-advance").onclick=()=>run(()=>api("/api/test/advance",{steps:read("test-steps")}));
   $("test-round").onclick=()=>run(()=>api("/api/test/advance",{steps:snapshot.roundtrip_steps}));
@@ -77,7 +78,8 @@
   $("test-lineout").onclick=()=>run(lineout);
   $("test-view").onchange=()=>{redraw();if(snapshot&&status!=="running")run(lineout);};
   $("test-x").onchange=()=>{if(snapshot&&status!=="running")run(lineout);};
-  $("test-shift").onchange=()=>{if(snapshot&&status!=="running")run(lineout);};
+  $("test-shift").onchange=()=>{if(snapshot&&status!=="running")return run(lineout);};
+  $("test-plot-shift").onchange=()=>{if(snapshot&&status!=="running")return run(lineout);};
   $("test-align").onclick=()=>run(async()=>{$("test-shift").value=snapshot.peak_shift_ps;await lineout();});
   $("test-shift-reset").onclick=()=>run(async()=>{$("test-shift").value=0;await lineout();});
   function drawSweepProfiles(profiles){
@@ -147,7 +149,7 @@
         (alignTime?"Final pulses share the cavity time axis, unwrapped near the first output peak. ":"Final pulse peaks align at 0 ps. ")+
         (matchTops?"Positive peaks are scaled to 1. ":"All curves use physical power density. ")+
         (initial?"The dashed original peaks at the mean output peak time. ":"")+
-        (profiles.some(p=>!p.profile.windows)?"Older profiles have a fixed captured window; rerun the sweep to capture all zoom levels.":"")
+        (profiles.some(p=>!p.profile.windows?.[String(windowPs)])?"Older profiles have a fixed captured window; rerun the sweep to capture all zoom levels.":"")
       : "Completed runs will appear here in different colors.";
   }
   function redraw(){
@@ -193,8 +195,17 @@
     if(!snapshot)return;
     const s=snapshot;
     $("test-scale-source").textContent=`This test uses Setup power-density scale ${fmt(s.config.power_density_scale??1,6)} W/(µm·a.u.). Setup edits apply on the next Create/reset or Start sweep.`;
+    const plotShift=s.plot_shift_ps||0;
+    const sections=(s.diode_sections||[]).map(section=>({...section,
+      start_ps:section.start_ps+plotShift,end_ps:section.end_ps+plotShift}));
+    const bounds=s.plot_bounds_ps
+      ? [...s.plot_bounds_ps,0,Math.max(0,...s.initial.y,...s.current.y)||1] : null;
     chart("test-chart",[s.initial,{...s.current,color:colors[1],dashed:true}],
-      "Unfolded cavity travel time from left facet, heading right (ps)","Power density (W/μm)");
+      plotShift?"Cavity travel time with picture shift (ps)":
+        "Unfolded cavity travel time from left facet, heading right (ps)","Power density (W/μm)",
+      bounds,null,{period_ps:s.roundtrip_ps,sections});
+    const diodePs=(s.config.gain_length_mm+s.config.absorber_length_mm)*s.config.group_index/.299792458;
+    $("test-diode-caption").textContent=`Diode transit: ${fmt(diodePs,2)} ps per passage. Pale teal: gain; pale violet: absorber. Vertical dashed lines mark the facets and gain–absorber boundary on both passages. Whole-picture shift moves both curves and these markers together; the additional current-curve shift leaves the markers fixed.`;
     $("test-initial-energy").textContent=fmt(s.initial_energy_pj,6)+" pJ";
     $("test-current-energy").textContent=fmt(s.energy_pj,6)+" pJ";
     $("test-energy-ratio").textContent=fmt(s.energy_ratio,6);

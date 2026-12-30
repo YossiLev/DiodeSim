@@ -311,12 +311,20 @@ Set **Pulse overlay x (µm)** before starting the sweep (default 0 µm). The
 closest represented x is reported and cannot be changed for completed runs.
 The shared **Plot window around the original pulse** selector controls the
 individual comparison and sweep pulse/carrier charts. Change it before or after
-a sweep: 20, 100, 500 ps, or full window. Final pulse windows follow each pulse's
+a sweep: 20, 50, 100, 250, 500 ps, or full window. Final pulse windows follow each pulse's
 peak, including across the cavity boundary, and retain the existing alignment
 and vertical-scale options. The energy-versus-parameter chart is unchanged.
 Compact preset lineouts, absolute peak travel times and sampled x are exported
 in JSON. Long windows use extrema-preserving display reduction; evolution and
 energy calculations are unchanged. Rerun older sweeps to capture all zoom levels.
+
+Beside that selector, **Shift whole picture (ps)** moves the individual comparison's
+original pulse, current pulse and diode markers together within the selected window.
+Positive values move right; negative values move left, wrapping at the cavity seam.
+The **Display shift of current curve (ps)** remains an additional independent offset.
+Align and Reset display shift change only that current-curve offset. Create/reset
+preserves the whole-picture shift and selected window. These display controls do not
+advance the simulation; the whole-picture shift does not change sweep plots.
 
 Two more sweep overlays show **Absorber population N** and **Gain population N**
 versus elapsed simulation time. They sample the central represented material cell

@@ -3,11 +3,77 @@ import numpy as np
 import pytest
 
 from diodesim.beam_test import BeamTest, blocks
-from diodesim.config import Configuration
+from diodesim.config import Configuration, C_MM_PS
 
 
 def config(**updates):
     return Configuration.from_dict({'nx':32,'nz':20,'arm_mode':'delay_only',**updates})
+
+
+@pytest.mark.parametrize('orientation',['absorber_left','absorber_right'])
+@pytest.mark.parametrize('k',[1,5])
+def test_diode_chart_sections(tmp_path,orientation,k):
+    b=BeamTest(config(orientation=orientation,temporal_substeps=k),{'duration_ps':20},tmp_path)
+    try:
+        s=b.snapshot()
+        c=b.solver.config
+        regions=s['diode_sections']
+        forward=['absorber','gain'] if orientation=='absorber_left' else ['gain','absorber']
+        assert [r['section'] for r in regions]==forward+forward[::-1]
+        chip_ps=5*3.5/C_MM_PS
+        assert chip_ps==pytest.approx(58.37371666)
+        for pair,start,direction in ((regions[:2],0,'right'),
+                (regions[2:],chip_ps+c.delay_steps[1]*c.dt_ps,'left')):
+            assert pair[0]['start_ps']==pytest.approx(start)
+            assert pair[0]['end_ps']==pair[1]['start_ps']
+            assert pair[-1]['end_ps']-start==pytest.approx(chip_ps)
+            for region in pair:
+                assert region['direction']==direction
+                length=getattr(c,region['section']+'_length_mm')
+                assert region['end_ps']-region['start_ps']==pytest.approx(length*3.5/C_MM_PS)
+        assert b.snapshot(20,37,0)['diode_sections']==regions
+    finally:
+        b.close()
+
+
+@pytest.mark.parametrize('view',[100,0])
+@pytest.mark.parametrize('plot_shift',[-70,25,5000])
+def test_whole_picture_shift_is_display_only(tmp_path,view,plot_shift):
+    b=BeamTest(config(temporal_substeps=5),{'duration_ps':20,'position_mm':1},tmp_path)
+    try:
+        b.solver.advance(7)
+        arrays=[v.copy() for v in blocks(b.solver)]
+        full=b.snapshot(view_ps=0)
+        shown=b.snapshot(shift_ps=13,view_ps=view,plot_shift_ps=plot_shift)
+        c=b.solver.config
+        axis=(np.arange(c.roundtrip_steps)+.5)*c.dt_ps
+        period=full['roundtrip_ps']
+        ix=int(np.argmin(abs(b.solver.x_um)))
+        values={'initial':np.asarray(b.initial[:,ix])*b.scale,
+                'current':np.concatenate([abs(v[:,ix])**2*b.scale for v in arrays])}
+        for name,extra in [('initial',0),('current',13)]:
+            times=axis+extra+plot_shift
+            if view:
+                times=b.center_ps+(times-b.center_ps+period/2)%period-period/2
+                chosen=np.flatnonzero(abs(times-b.center_ps)<=view/2)
+            else:
+                times=times%period
+                chosen=np.arange(len(times))
+            chosen=chosen[np.argsort(times[chosen])]
+            # The full-cavity display is reduced to extrema-preserving samples.
+            displayed=shown[name]
+            selected=np.searchsorted(times[chosen],displayed['x'])
+            np.testing.assert_allclose(displayed['x'],times[chosen][selected],atol=1e-12)
+            np.testing.assert_allclose(displayed['y'],values[name][chosen][selected],rtol=1e-14)
+        assert shown['plot_shift_ps']==plot_shift
+        assert shown['plot_bounds_ps']==([b.center_ps-50,b.center_ps+50] if view else [0,period])
+        assert shown['energy_pj']==full['energy_pj']
+        assert shown['diode_sections']==full['diode_sections']
+        assert shown['step']==7
+        for before,after in zip(arrays,blocks(b.solver)):
+            np.testing.assert_array_equal(before,after)
+    finally:
+        b.close()
 
 
 @pytest.mark.parametrize('k',[1,2,4])
