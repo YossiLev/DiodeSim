@@ -42,4 +42,8 @@ draw(70,100);
 assert.equal(fills.length,0,'The external arm is unshaded');
 draw(0,1000,null);
 assert.equal(fills.length,0,'Existing charts render without region annotations');
+draw(-20,20,{sections:[{start:-2.5,end:2,section:'gain'},{start:2,end:2.5,section:'absorber'}]});
+assert.equal(fills.length,2,'Physical sections are shaded once without a periodic axis');
+near(fills[0][0],324.5);near(fills[0][2],67.5);
+assert(labels.includes('Gain'));
 console.log('Chart regions PASS: facets, section boundary, both passages, seam wrapping and zoom');

@@ -1,6 +1,6 @@
 # DiodeSim — project and physics handoff
 
-Last updated: 2026-12-30 (Asia/Jerusalem).
+Last updated: 2026-12-31 (Asia/Jerusalem).
 
 ## Purpose and current stage
 
@@ -2887,3 +2887,217 @@ to the bottom of the Advance and inspect card, below its statistics. Existing
 button IDs and behavior are preserved. Node beam-control checks and diff whitespace
 check passed. Refresh the browser to activate; no server restart needed.
 No outstanding issues or further work required for this placement change.
+
+## Zero recovery inputs and pulse recovery sweeps — 2026-12-31
+
+Gain recovery and absorber recovery at4.8V now accept finite values0–1e7ps.
+Configuration retains the raw input, including zero, for Setup/export/checkpoints.
+A shared effective-time property uses max(value,1e-9ps) for both references; epsilon
+matches their previous minimum accepted value. Python stepping and Python-built
+native coefficients both use this floor, including the gain pump/recovery drive.
+Absorber voltage scaling applies after the reference-time floor. Existing accepted
+positive recovery inputs retain their original calculation. Negative/nonfinite/
+boolean/out-of-range values remain invalid. No C ABI/source/binary change needed.
+
+Single-pulse sweep Parameter now includes Gain recovery(ps) and Absorber recovery
+at4.8V(ps), with readable chart/legend labels. They use the ordinary config-update
+path per fresh pulse and support ranges starting at0. Main noise-sweep options
+remain as before. UI guidance identifies the material switch needed for each scan
+and the numerical epsilon in Setup. Updated MODEL/README/HOW_TO_RUN.
+
+Targeted verification:64 runtime-parameter/sweep Python cases passed, including
+both backends, zero/tiny-positive equality to explicit epsilon, finite bounded
+evolution, raw-value checkpoint retention/exact replay, zero Continue updates,
+invalid recovery inputs and fresh recovery-sweep/direct-test agreement. All8 Node
+suites and JS syntax/whitespace checks passed. Isolated Chrome confirmed Setup0
+values, pulse creation/advancement, both0/5/10ps recovery sweeps, unchanged individual
+test during sweeps and no JS errors. Full regression result is recorded below.
+
+Activation: restart Python server and refresh browser; no C rebuild. User live
+server/test was not reset, advanced or restarted. No new outstanding implementation
+issues; recovery laws remain phenomenological and need experimental calibration.
+Suggested next: scan recovery times with the corresponding material enabled and
+compare pulse energy/shape and carrier histories.
+
+Full regression:253 tests passed in70.64s with DIODESIM_THREADS=2, including
+isolated HTTP/process tests. No unresolved failures. Final diff whitespace check
+passed; no numerical changes after this run.
+
+## Standing permission to run tests — 2026-12-31
+
+User explicitly grants permission to run newly created DiodeSim tests without
+asking again, including tests needing local sockets or headless Chrome. Use
+isolated temporary servers, browser profiles and test data, preserving live user
+simulations and saved runs. This authorization does not override sandbox approval
+requirements; request tool-level escalation where required and reuse appropriately
+scoped approved commands. No additional conversational confirmation is needed for
+running project tests within this scope.
+
+## Intensity-FWHM pulse sweeps — 2026-12-31
+
+Added Intensity FWHM(ps) to the single-pulse sweep Parameter selector (duration_ps).
+Each fresh point overrides the pulse-definition duration while holding the initial
+energy and other settings fixed. All requested durations are validated before
+starting against ordinary BeamTest bounds:2dt through one eighth of the cavity
+period. Invalid ranges leave existing sweep results intact. Main noise-sweep
+parameters and numerical propagation are unchanged.
+
+Sweep rows export initial_duration_ps; the initial-profile reference exports
+duration_ps. During duration scans the dashed-original legend identifies that
+first successful input's FWHM. Updated chart labels, UI guidance, README and
+HOW_TO_RUN. Existing energy/recovery sweeps retain their behavior.
+
+Verification:88 pulse/sweep Python tests plus the pulse-sweep HTTP integration
+test passed. Includes both backends, fixed-energy10/20/30ps scans, gain ON/OFF,
+direct individual-test agreement, original-spec preservation and invalid later
+range-point rejection. All8 Node suites, JS syntax and whitespace checks passed.
+Isolated Chrome verified the selector, completed10/20/30ps scan, input-energy
+preservation, reference legend and unchanged individual test, without JS errors.
+User live server/runs were untouched. Tests ran under standing authorization.
+
+Activation: restart Python server and refresh browser; no C rebuild. No new
+outstanding issues. Suggested next: choose Intensity FWHM and a duration range
+appropriate to the configured time sampling and desired pulse-energy comparison.
+
+## Final pulse FWHM in sweep results — 2026-12-31
+
+Each completed single-pulse sweep point now measures final intensity FWHM after
+its last requested step, at the selected Pulse overlay x (same sample as the pulse
+overlay). The full-resolution circular cavity lineout is used before display
+reduction or window selection. Nearest half-maximum crossings around the strongest
+peak are linearly interpolated; seam-crossing pulses are handled continuously.
+Separated lobes are not combined into a multi-pulse width. No signal or no bounded
+half-maximum crossings returns null, displayed as a dash.
+
+Added Final FWHM(ps) to the summary table. Results/API/JSON export final_fwhm_ps,
+and profiles also include fwhm_ps. Failed or older records without a measurement
+show a dash. Alignment, vertical scale and plot-window changes cannot change the
+stored measurement. No numerical evolution or additional advancement was added.
+Updated UI measurement guidance, README and HOW_TO_RUN.
+
+Verification:99 pulse/sweep Python tests and the pulse-sweep HTTP integration test
+passed. Coverage includes exact interpolated crossings, seam invariance, intensity
+scale independence, multiple peaks, zero/unbounded signals, full-resolution Gaussian
+accuracy across all plot windows, and both backend results matching direct final
+lineout measurements. All8 Node suites, JS syntax and diff whitespace checks passed.
+Isolated Chrome verified API/table values and invariance under zoom/normalization,
+with no JS errors. Screenshot:/tmp/diodesim-sweep-fwhm.png. Tests used standing
+authorization; live user simulation/test state was untouched.
+
+Activation: restart Python server and refresh browser, then rerun sweeps to populate
+the new metric. No C rebuild. No new outstanding issues. Suggested next: compare
+initial-duration sweep values with the new final-width column, using adequate dt.
+
+## Opposing-pulse initial state and Pulses test bench — 2026-12-31
+
+Renamed navigation/page title to Pulses test bench and sweep heading to Pulses
+parameter sweep. Initial state replaces Direction at pulse center, with Rightward,
+Leftward and Two opposing options. Two opposing reveals separate pulse2 controls
+for intensity FWHM, Gaussian radius, energy, physical center and HG order. Pulse1
+uses the main fields and starts rightward; pulse2 starts leftward. Shared switches
+apply to both. Single modes ignore hidden second-pulse inputs. Expanded forms keep
+the Advance/RT/Pause actions anchored at the bottom of Advance and inspect.
+
+BeamTest accepts initial_state plus nested second_pulse while preserving legacy
+direction-only definitions. Defaults for omitted secondary parameters copy pulse1
+with its position mirrored about the chip center. Both definitions are validated
+before seeding. A shared seed routine normalizes each pulse independently using
+unique residence cells, then adds fields and substep/arm histories into one solver
+and one carrier population. It generates one storage block at a time, without
+allocating another solver. No final combined-field renormalization is performed.
+Actual same-branch coherent seed overlap near mirrors is preserved/reported, with
+the resulting initial total used for the energy ratio. The underlying shared-N
+model still has no coherent counterpropagating carrier grating or new physics.
+
+Snapshots export initial_state and both validated pulses; sweep rows export
+initial_pulses and original-profile metadata includes pulse_count. Energy/FWHM
+sweeps vary pulse1 only and leave pulse2 fixed; material/optics scans affect the
+shared config. Metrics sum all stored light and final FWHM remains the strongest
+final lobe at the selected overlay x. Reference legends identify a paired original
+and total-energy / pulse1-duration reference. Zoom/shift behavior is retained;
+the zoom center is pulse1, and Full cavity window shows both unfolded branches.
+Updated README, HOW_TO_RUN and MODEL with these conventions.
+
+Targeted verification:127 pulse/sweep/power-unit tests passed, including both
+backends and K1/K5 seeding, independent-sum equivalence, 5pJ combined initialization,
+lossless propagation, shared absorber response to both intensities, invalid pulse2
+inputs, checkpoint replay, and pulse1-only sweep overrides. All8 Node suites and
+JS syntax/whitespace checks passed. Isolated Chrome verified renamed titles,
+secondary controls,5pJ initialization with both branches visible, advancement,
+two-pulse sweep and responsive desktop/mobile layout including bottom buttons;
+existing shifts, recovery/duration sweeps and FWHM table checks also passed, with
+no JS errors. Screenshots:/tmp/diodesim-two-pulses-{1536,430}.png. Full regression
+result recorded below when complete. Live user server/runs were untouched.
+
+Activation: restart Python server and refresh browser; no C rebuild. No new
+outstanding implementation issues. Suggested next: choose Two opposing, set both
+positions/energies/durations, use Full cavity window and enable shared material
+interactions when exploring a collision. Existing calibration/model limits remain.
+
+Full regression:292 tests passed in119.10s with DIODESIM_THREADS=2, including
+isolated HTTP/process tests. No unresolved failures. Final diff whitespace check
+passed; no implementation changes after this run.
+
+## Show both opposing pulses by default — 2026-12-31
+
+User selected Two opposing but saw only one pulse after Create/reset. Read-only
+inspection of the live state confirmed both1pJ seeds and2pJ total at step0. The
+250ps window around pulse1 hid pulse2: unfolded centers4769.967ps and2376.644ps
+are2393.322ps apart. No pulse was missing from initialization.
+
+Choosing Two opposing now selects Full cavity window as the default view for
+Create/reset. Explicitly choosing a narrower window afterward remains supported
+and is honored on creation, preserving earlier window-selection requirements.
+No pulse fields, propagation or backend changes. Updated UI hint/README/HOW_TO_RUN.
+Node controls verify the automatic full view and an explicit250ps override.
+Isolated Chrome verified full view without setting it manually, both peaks,
+and existing paired creation/advance/sweep workflows. Syntax/whitespace checks
+passed. Live user test was inspected only, never reset, advanced or changed.
+
+Activation: refresh browser; no server restart needed. For the current test,
+select Full cavity window directly to reveal both pulses without reinitializing.
+No new outstanding issues.
+
+## Physical-z total-power-density chart — 2026-12-31
+
+Added Total power density versus physical z directly below Current carrier
+population N in the Pulses test bench. The axis is physical mm relative to the
+diode center (z0=L/2), with a fixed centered field of view defaulting to−20…+20mm.
+Independent Lateral x(µm) and Half-range about diode center(mm) inputs update this
+chart without stepping. Gain/absorber shading and dashed facets/transition use
+actual section lengths/orientation and are drawn once, not periodically repeated.
+The plotted current density is C(|E+|²+|E−|²) W/µm at the sampled x, with no optical
+fringe term or lateral integration. Opposing pulses now move in opposite directions
+on this view. Temporal comparison shifts/windows do not change it.
+
+The readout folds arm residence samples at each modeled mirror and combines
+outgoing/returning directions with material/substep samples on a common physical
+grid. K−1 arm compensation samples are placed within the material facet half-section
+transits using group velocity; other arm samples use air velocity. A selected-x
+read avoids extra full lateral-grid copies. Directional intensities are interpolated
+and summed before bounded extrema-preserving transport (≤2000 samples). View data
+is clipped to the requested range and mirror limits. Arm profiles keep the accepted
+facet-referred lumped-optics convention; no lens-to-lens or new propagation model
+was introduced. Fields, RNG, carrier state, numerical energy and stepping are unchanged.
+
+Snapshots export spatial with centered z_mm, total/rightward/leftward densities,
+sampled/requested x, half-range, section geometry and cavity limits. Existing
+lineout commands accept optional spatial_x_um and spatial_half_range_mm; all view
+coordinates are validated atomically. Create/reset applies the current new display
+controls along with the previous temporal controls. New inputs align in equal
+columns on desktop/mobile. Updated README/HOW_TO_RUN/MODEL.
+
+Verification:304 Python regression tests passed in74.54s, DIODESIM_THREADS=2,
+including isolated HTTP/process tests. New cases cover air motion ±cΔt in both
+backends with K1/K5, initial physical placement, summed/scaled directional density,
+both section orientations, bounded transport/mirror limits, time-shift independence,
+read-only state and invalid display-control rejection. All8 Node suites, JS syntax
+and diff whitespace checks passed. Isolated Chrome verified chart placement,
+default±20mm, opposite peak motion, independent x/range updates without advancement,
+time-shift invariance and desktop/mobile layout with no JS errors. Screenshots:
+/tmp/diodesim-spatial-{1536,430}.png. Live user simulation/test was untouched.
+
+Activation: restart Python server and refresh browser, then Create/reset test
+pulses; no C rebuild. No new outstanding issues. Suggested next: use Two opposing
+and advance short increments to inspect approach, passage and material interaction
+in the centered physical view. Existing arm/calibration limitations remain.

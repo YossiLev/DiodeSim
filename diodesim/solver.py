@@ -400,7 +400,8 @@ class TravelingWaveSolver:
         gain = self.gain_mask[:, None]
         # Explicitly provisional bias law, relative to reference bias 4.8 V.
         bias_scale = c.absorber_bias_v/4.8
-        tau = np.where(gain, c.gain_recovery_ps, c.absorber_recovery_ps/bias_scale**2)
+        gain_tau,absorber_tau = c.recovery_times_ps
+        tau = np.where(gain, gain_tau, absorber_tau/bias_scale**2)
         sat = np.where(gain, c.gain_saturation_ps, c.absorber_saturation_ps)
         target = np.where(gain, self.pump, 0.0) * self.stripe
         enabled = np.where(gain, self.test_options["gain_enabled"], self.test_options["absorber_enabled"])

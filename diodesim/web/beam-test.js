@@ -3,8 +3,9 @@
   let snapshot=null,status="paused",progress={},revision=null,busy=false,polling=false;
   let sweep={status:"idle",completed:[],total:0};
   const sweepLabels={absorber_bias_v:"Absorber reverse bias (V)",gain_current_a:"Gain current (A)",
+    gain_recovery_ps:"Gain recovery (ps)",absorber_recovery_ps:"Absorber recovery at 4.8 V (ps)",
     grating_gdd_ps2:"Grating GDD (ps²)",output_fraction:"Output extracted power fraction",
-    initial_energy_pj:"Initial pulse energy (pJ)"};
+    initial_energy_pj:"Initial pulse energy (pJ)",duration_ps:"Intensity FWHM (ps)"};
   const profileColor=i=>`hsl(${(i*137.508)%360},65%,38%)`;
   const initialColor="#253647";
   function shown(){return !$("beamtest").hidden;}
@@ -53,12 +54,25 @@
     finally{busy=false;controls();}
   }
   function read(id){const input=$(id);if(!input.value.trim())throw Error("Fill all test parameters.");const n=Number(input.value);if(!Number.isFinite(n))throw Error("Use finite test parameters.");return n;}
-  async function lineout(){await api("/api/test/lineout",{x_um:read("test-x"),shift_ps:read("test-shift"),view_ps:read("test-view"),plot_shift_ps:read("test-plot-shift")});}
-  function definition(){return {config:globalThis.testConfigurationFromEditors(),pulse:{
+  async function lineout(){await api("/api/test/lineout",{x_um:read("test-x"),shift_ps:read("test-shift"),view_ps:read("test-view"),plot_shift_ps:read("test-plot-shift"),
+    spatial_x_um:read("test-spatial-x"),spatial_half_range_mm:read("test-spatial-range")});}
+  function definition(){
+    const state=$("test-direction").value;
+    const pulse={
       duration_ps:read("test-duration"),width_um:read("test-width"),energy_pj:read("test-energy"),
       position_mm:read("test-position"),order:read("test-order"),
-      direction:$("test-direction").value,gain_enabled:$("test-gain").checked,
-      absorber_enabled:$("test-absorber").checked,passive_losses_enabled:$("test-passive").checked}};}
+      initial_state:state,direction:state==="opposing"?"right":state,gain_enabled:$("test-gain").checked,
+      absorber_enabled:$("test-absorber").checked,passive_losses_enabled:$("test-passive").checked};
+    if(state==="opposing")pulse.second_pulse={
+      duration_ps:read("test-second-duration"),width_um:read("test-second-width"),
+      energy_pj:read("test-second-energy"),position_mm:read("test-second-position"),order:read("test-second-order")};
+    return {config:globalThis.testConfigurationFromEditors(),pulse};
+  }
+  function initialStateControls(){$("test-second-pulse").hidden=$("test-direction").value!=="opposing";}
+  $("test-direction").onchange=()=>{
+    initialStateControls();
+    if($("test-direction").value==="opposing")$("test-view").value="0";
+  };
   $("test-create").onclick=()=>run(async()=>{
     await api("/api/test/initialize",definition());
     $("test-x").value="0";$("test-shift").value="0";
@@ -80,6 +94,7 @@
   $("test-x").onchange=()=>{if(snapshot&&status!=="running")run(lineout);};
   $("test-shift").onchange=()=>{if(snapshot&&status!=="running")return run(lineout);};
   $("test-plot-shift").onchange=()=>{if(snapshot&&status!=="running")return run(lineout);};
+  for(const id of ["test-spatial-x","test-spatial-range"])$(id).onchange=()=>{if(snapshot&&status!=="running")return run(lineout);};
   $("test-align").onclick=()=>run(async()=>{$("test-shift").value=snapshot.peak_shift_ps;await lineout();});
   $("test-shift-reset").onclick=()=>run(async()=>{$("test-shift").value=0;await lineout();});
   function drawSweepProfiles(profiles){
@@ -140,8 +155,10 @@
       addLegend(`${sweepLabels[parameter]||parameter}: ${fmt(point.value,6)}`,profileColor(i));
     }
     if(initial&&profiles.length){
-      const reference=sweep.plan.parameter==="initial_energy_pj"?` (${fmt(initial.energy_pj,6)} pJ reference)`:"";
-      addLegend("Original input pulse"+reference,initialColor,true);
+      const paired=initial.pulse_count===2;
+      const reference=sweep.plan.parameter==="initial_energy_pj"?` (${fmt(initial.energy_pj,6)} pJ ${paired?"total ":""}reference)`:
+        sweep.plan.parameter==="duration_ps"?` (${fmt(initial.duration_ps,6)} ps FWHM ${paired?"pulse 1 ":""}reference)`:"";
+      addLegend((paired?"Original input pulses":"Original input pulse")+reference,initialColor,true);
     }
     const sample=profiles[0]?.profile&&withWindow(profiles[0].profile);
     $("test-sweep-profile-caption").textContent=sample
@@ -188,7 +205,7 @@
     for(const point of sweep.completed){
       const row=document.createElement("tr");
       for(const value of [fmt(point.value,6),point.status,point.status==="complete"?fmt(point.energy_pj,8):point.error,
-        fmt(point.energy_ratio,6),fmt(point.elapsed_ps,5)]){
+        fmt(point.energy_ratio,6),Number.isFinite(point.final_fwhm_ps)?fmt(point.final_fwhm_ps,5):"—",fmt(point.elapsed_ps,5)]){
         const cell=document.createElement("td");cell.textContent=value;row.append(cell);
       }tbody.append(row);
     }
@@ -211,7 +228,15 @@
     $("test-energy-ratio").textContent=fmt(s.energy_ratio,6);
     $("test-carrier-means").textContent=`${fmt(s.carriers.gain_mean,5)} / ${fmt(s.carriers.absorber_mean,5)}`;
     $("test-warning").textContent=s.warnings.join(" ");
-    $("test-lineout-caption").textContent=`Original: solid teal; current: dashed orange. x=${fmt(s.requested_x_um,3)} μm, sampled x=${fmt(s.actual_x_um,3)} μm. Shared scale; no independent normalization. Position limits ${fmt(s.position_limits_mm[0],3)} to ${fmt(s.position_limits_mm[1],3)} mm. First segment: +z diode, then right arm, −z diode, left arm. Arm x is a facet reference.`;
+    $("test-lineout-caption").textContent=`Original: solid teal; current: dashed orange. ${s.pulses?.length===2?"Two initial opposing pulses; energy totals include both. ":""}x=${fmt(s.requested_x_um,3)} μm, sampled x=${fmt(s.actual_x_um,3)} μm. Shared scale; no independent normalization. Position limits ${fmt(s.position_limits_mm[0],3)} to ${fmt(s.position_limits_mm[1],3)} mm. First segment: +z diode, then right arm, −z diode, left arm. Arm x is a facet reference.`;
+    const spatial=s.spatial;
+    if(spatial){
+      chart("test-spatial-chart",[{x:spatial.z_mm,y:spatial.total}],
+        "Physical z from diode center (mm)","Total power density (W/μm)",
+        [-spatial.half_range_mm,spatial.half_range_mm,0,Math.max(0,...spatial.total)||1],
+        null,{sections:spatial.diode_sections});
+      $("test-spatial-caption").textContent=`Step ${fmt(s.step,0)} · x=${fmt(spatial.requested_x_um,3)} μm (sampled ${fmt(spatial.actual_x_um,3)} μm). Rightward + leftward power density at each physical z. Diode center is 0 mm; pale teal marks gain and pale violet absorber. Range ±${fmt(spatial.half_range_mm,3)} mm. Arm profiles retain the facet-referred lumped-optics approximation. Time-chart display shifts do not affect this view.`;
+    }
     const p=canvasContext($("test-carriers"));if(!p)return;
     const {ctx,w,h}=p,l=55*textScale,r=22*textScale,t=28*textScale,b=42*textScale;
     const length=s.config.gain_length_mm+s.config.absorber_length_mm;
@@ -230,5 +255,6 @@
   window.addEventListener("hashchange",()=>{if(shown())refresh().catch(e=>message(e.message,true));});
   setInterval(()=>{if(status==="running"||sweep.status==="running")return refresh().catch(e=>message(e.message,true));},1000);
   if(shown())refresh().catch(e=>message(e.message,true));
+  initialStateControls();
   controls();
 })();

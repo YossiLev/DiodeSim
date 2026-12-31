@@ -261,18 +261,24 @@ def test_single_pulse_bench_isolated_incremental_and_readonly_lineouts(service):
     service('/api/test/advance',{'steps':19})
     one=wait_for(service,'/api/test/state',lambda s:s['status']=='paused' and s['snapshot']['step']==19)
     assert one['snapshot']['energy_ratio']==pytest.approx(1)
-    service('/api/test/lineout',{'x_um':80,'shift_ps':13,'view_ps':0,'plot_shift_ps':-25})
+    service('/api/test/lineout',{'x_um':80,'shift_ps':13,'view_ps':0,'plot_shift_ps':-25,
+        'spatial_x_um':60,'spatial_half_range_mm':35})
     line=service('/api/test/state')
     assert line['snapshot']['step']==19
     assert line['snapshot']['requested_x_um']==80
     assert line['snapshot']['plot_shift_ps']==-25
     assert line['snapshot']['plot_bounds_ps']==[0,line['snapshot']['roundtrip_ps']]
+    assert line['snapshot']['spatial']['requested_x_um']==60
+    assert line['snapshot']['spatial']['half_range_mm']==35
     assert line['snapshot']['energy_pj']==one['snapshot']['energy_pj']
     service('/api/test/advance',{'steps':23})
     two=wait_for(service,'/api/test/state',lambda s:s['status']=='paused' and s['snapshot']['step']==42)
     assert two['snapshot']['plot_shift_ps']==-25
     with pytest.raises(urllib.error.HTTPError):
         service('/api/test/lineout',{'x_um':0,'plot_shift_ps':True})
+    assert service('/api/test/state')['snapshot']==two['snapshot']
+    with pytest.raises(urllib.error.HTTPError):
+        service('/api/test/lineout',{'spatial_x_um':0,'spatial_half_range_mm':0})
     assert service('/api/test/state')['snapshot']==two['snapshot']
     assert two['snapshot']['initial_energy_pj']==original['snapshot']['initial_energy_pj']
     assert service('/api/state')['snapshot']==before
@@ -285,6 +291,33 @@ def test_single_pulse_bench_isolated_incremental_and_readonly_lineouts(service):
     service('/api/test/pause',{})
     paused=wait_for(service,'/api/test/state',lambda s:s['status']=='paused')
     assert paused['snapshot']['step']<20000042
+    assert service('/api/state')['snapshot']==before
+
+
+def test_opposing_pulse_initialization_and_validation_preserve_live_state(service):
+    before=service('/api/state')['snapshot']
+    config={'nx':16,'nz':20,'arm_mode':'delay_only','temporal_substeps':2}
+    pulse={'initial_state':'opposing','duration_ps':20,'energy_pj':2,'position_mm':-5,
+           'second_pulse':{'duration_ps':30,'energy_pj':3,'position_mm':10,'width_um':70,'order':1}}
+    service('/api/test/initialize',{'config':config,'pulse':pulse})
+    initial=service('/api/test/state')['snapshot']
+    assert initial['initial_state']=='opposing'
+    assert len(initial['pulses'])==2
+    assert initial['initial_energy_pj']==pytest.approx(5)
+    service('/api/test/advance',{'steps':37})
+    done=wait_for(service,'/api/test/state',lambda s:s['status']=='paused' and s['snapshot']['step']==37)
+    assert done['snapshot']['energy_ratio']==pytest.approx(1)
+    with pytest.raises(urllib.error.HTTPError):
+        service('/api/test/initialize',{'config':config,'pulse':{**pulse,'second_pulse':{'energy_pj':-1}}})
+    assert service('/api/test/state')['snapshot']==done['snapshot']
+    assert service('/api/state')['snapshot']==before
+    service('/api/test/sweep',{'config':config,'pulse':pulse,'parameter':'duration_ps',
+        'start':10,'stop':30,'step':10,'steps':23})
+    sweep=wait_for(service,'/api/test/sweep',lambda s:s['status']=='complete')
+    assert [r['initial_duration_ps'] for r in sweep['completed']]==[10,20,30]
+    assert all(r['initial_pulses'][1]['duration_ps']==30 for r in sweep['completed'])
+    assert all(r['initial_energy_pj']==5 for r in sweep['completed'])
+    assert service('/api/test/state')['snapshot']==done['snapshot']
     assert service('/api/state')['snapshot']==before
 
 
@@ -323,6 +356,16 @@ def test_single_pulse_sweep_isolated_results_stop_and_validation(service):
     assert all(set(p['windows'])=={'20','50','100','250','500','0'} for p in profiles)
     assert all(p['x']==p['windows']['0']['x'] for p in profiles)
     assert max(profiles[2]['y'])/max(profiles[0]['y'])==pytest.approx(3)
+    service('/api/test/sweep',{**payload,'parameter':'duration_ps','start':10,'stop':30,
+        'step':10,'pulse':{'duration_ps':40,'energy_pj':2}})
+    durations=wait_for(service,'/api/test/sweep',lambda s:s['status']=='complete')
+    assert [r['initial_duration_ps'] for r in durations['completed']]==[10,20,30]
+    assert all(r['initial_energy_pj']==2 for r in durations['completed'])
+    assert all(r['final_fwhm_ps']>0 and r['final_fwhm_ps']==r['profile']['fwhm_ps'] for r in durations['completed'])
+    assert durations['initial_profile']['duration_ps']==10
+    with pytest.raises(urllib.error.HTTPError):
+        service('/api/test/sweep',{**payload,'parameter':'duration_ps','start':0,'stop':20,'step':10})
+    assert service('/api/test/sweep')['completed']==durations['completed']
     for point in energies['completed']:
         h=point['carrier_history']
         assert h['samples']==point['steps']+1

@@ -1,6 +1,6 @@
 """Fresh deterministic single pulses, exact step targets and small sweep results."""
 import pytest
-from diodesim.beam_sweep import PulseSweep
+from diodesim.beam_sweep import PulseSweep, pulse_fwhm_ps
 from diodesim.beam_test import BeamTest
 from diodesim.config import Configuration
 from diodesim.server import pulse_sweep_plan
@@ -14,6 +14,8 @@ def plan(**updates):
 
 @pytest.mark.parametrize('backend',['python','c'])
 def test_fresh_sweep_matches_individual_tests(tmp_path,monkeypatch,backend):
+    import numpy as np
+    from diodesim.beam_test import blocks
     monkeypatch.setenv('DIODESIM_BACKEND',backend)
     p=plan();s=PulseSweep(p,tmp_path)
     try:
@@ -24,6 +26,10 @@ def test_fresh_sweep_matches_individual_tests(tmp_path,monkeypatch,backend):
             try:
                 b.solver.advance(p['steps'])
                 assert result['energy_pj']==pytest.approx(b.snapshot()['energy_pj'],rel=1e-13)
+                ix=int(np.argmin(abs(b.solver.x_um-p['profile_x_um'])))
+                line=np.concatenate([abs(a[:,ix])**2*b.scale for a in blocks(b.solver)])
+                assert result['final_fwhm_ps']==pytest.approx(pulse_fwhm_ps(line,b.solver.config.dt_ps),rel=1e-13)
+                assert result['profile']['fwhm_ps']==result['final_fwhm_ps']
                 assert result['steps']==23
                 assert result['initial_energy_pj']==.001
                 assert result['elapsed_ps']==pytest.approx(23*b.solver.config.dt_ps)
@@ -31,6 +37,68 @@ def test_fresh_sweep_matches_individual_tests(tmp_path,monkeypatch,backend):
         assert s.completed[0]['energy_pj']>s.completed[-1]['energy_pj']
         assert s.current is None
     finally:s.close()
+
+
+@pytest.mark.parametrize('shift',[0,3,6])
+def test_pulse_fwhm_interpolates_nearest_crossings_across_seam(shift):
+    import numpy as np
+    line=np.roll([0,.25,.75,1,.75,.25,0],shift)
+    assert pulse_fwhm_ps(line,2)==pytest.approx(6)
+    assert pulse_fwhm_ps(line*7,2)==pytest.approx(6)
+
+
+@pytest.mark.parametrize('line',[[],[0],[0,0,0],[1,1,1],[.8,1,.8],[0,float('nan'),1]])
+def test_pulse_fwhm_unavailable_without_bounded_peak(line):
+    assert pulse_fwhm_ps(line,1) is None
+
+
+def test_pulse_fwhm_uses_strongest_lobe_not_separate_peaks():
+    assert pulse_fwhm_ps([0,1,0,0,.8,0,0],1)==pytest.approx(1)
+
+
+def test_profile_fwhm_uses_full_resolution_independent_of_window():
+    import numpy as np
+    from diodesim.beam_sweep import pulse_profile
+    dt=.05
+    t=np.arange(100001)*dt
+    period=len(t)*dt
+    distance=(t-.37+period/2)%period-period/2
+    line=np.exp(-4*np.log(2)*(distance/37.3)**2)
+    widths=[]
+    for window in (20,50,100,250,500,0):
+        profile=pulse_profile(line,dt,0,0,window)
+        widths.append(profile['fwhm_ps'])
+        assert len(profile['x'])<=2000
+    assert widths==[widths[0]]*6
+    assert widths[0]==pytest.approx(37.3,abs=.002)
+
+
+@pytest.mark.parametrize('backend',['python','c'])
+@pytest.mark.parametrize('parameter,position,enabled',[
+    ('gain_recovery_ps',2,'gain_enabled'),('absorber_recovery_ps',4.75,'absorber_enabled')])
+def test_recovery_sweeps_include_zero_and_match_individual_tests(tmp_path,monkeypatch,backend,parameter,position,enabled):
+    monkeypatch.setenv('DIODESIM_BACKEND',backend)
+    p=plan(parameter=parameter,start=0,stop=10,step=5,
+           pulse={'duration_ps':20,'position_mm':position,'energy_pj':1,enabled:True})
+    sweep=PulseSweep(p,tmp_path)
+    try:
+        assert getattr(sweep.current.solver.config,parameter)==0
+        while sweep.status=='running':sweep.advance(7)
+        assert [row['value'] for row in sweep.completed]==[0,5,10]
+        assert all(row['status']=='complete' for row in sweep.completed)
+        for row in sweep.completed:
+            b=BeamTest(Configuration.from_dict(p['config']).changed(**{parameter:row['value']}),p['pulse'],tmp_path)
+            try:
+                b.solver.advance(p['steps'])
+                assert row['energy_pj']==pytest.approx(b.snapshot()['energy_pj'],rel=1e-13)
+            finally:b.close()
+        assert len({row['energy_pj'] for row in sweep.completed})==3
+    finally:sweep.close()
+
+
+@pytest.mark.parametrize('parameter',['gain_recovery_ps','absorber_recovery_ps'])
+def test_recovery_sweep_negative_range_rejected(parameter):
+    with pytest.raises(ValueError):plan(parameter=parameter,start=-1,stop=1,step=1)
 
 
 def test_stop_retains_completed_discards_partial(tmp_path):
@@ -114,6 +182,75 @@ def test_initial_energy_not_available_in_main_noise_sweep():
     from diodesim.server import sweep_plan
     with pytest.raises(ValueError):
         sweep_plan({'parameter':'initial_energy_pj','start':1,'stop':2,'step':1})
+
+
+@pytest.mark.parametrize('backend',['python','c'])
+@pytest.mark.parametrize('gain_enabled',[False,True])
+def test_duration_sweep_keeps_energy_fixed_and_matches_individual_tests(tmp_path,monkeypatch,backend,gain_enabled):
+    monkeypatch.setenv('DIODESIM_BACKEND',backend)
+    pulse={'duration_ps':40,'position_mm':2,'energy_pj':.001,'gain_enabled':gain_enabled}
+    p=plan(parameter='duration_ps',start=10,stop=30,step=10,pulse=pulse)
+    sweep=PulseSweep(p,tmp_path)
+    try:
+        assert sweep.current.fwhm==10
+        assert sweep.current.energy==.001
+        while sweep.status=='running':sweep.advance(7)
+        assert [row['value'] for row in sweep.completed]==[10,20,30]
+        assert [row['initial_duration_ps'] for row in sweep.completed]==[10,20,30]
+        for row in sweep.completed:
+            assert row['status']=='complete'
+            assert row['initial_energy_pj']==.001
+            b=BeamTest(Configuration.from_dict(p['config']),{**pulse,'duration_ps':row['value']},tmp_path)
+            try:
+                b.solver.advance(p['steps'])
+                assert row['energy_pj']==pytest.approx(b.snapshot()['energy_pj'],rel=1e-13)
+                if not gain_enabled:assert row['energy_ratio']==pytest.approx(1,rel=1e-12)
+            finally:b.close()
+        assert sweep.initial_profile['duration_ps']==10
+        assert sweep.initial_profile['energy_pj']==.001
+        assert sweep.plan['pulse']['duration_ps']==40
+        assert pulse['duration_ps']==40
+    finally:sweep.close()
+
+
+@pytest.mark.parametrize('value',[0,-1,.001,1000])
+def test_duration_sweep_range_validation(value):
+    with pytest.raises(ValueError):
+        plan(parameter='duration_ps',start=value,stop=value,step=1)
+
+
+def test_duration_range_validates_later_points_and_main_sweep_scope():
+    from diodesim.server import sweep_plan
+    with pytest.raises(ValueError):
+        plan(parameter='duration_ps',start=10,stop=1000,step=990)
+    with pytest.raises(ValueError):
+        sweep_plan({'parameter':'duration_ps','start':10,'stop':30,'step':10})
+
+
+@pytest.mark.parametrize('backend',['python','c'])
+@pytest.mark.parametrize('parameter,start,stop,step',[
+    ('initial_energy_pj',1,3,1),('duration_ps',10,30,10)])
+def test_opposing_sweeps_change_first_pulse_only(tmp_path,monkeypatch,backend,parameter,start,stop,step):
+    monkeypatch.setenv('DIODESIM_BACKEND',backend)
+    second={'duration_ps':30,'energy_pj':2,'width_um':70,'position_mm':10,'order':1}
+    pulse={'initial_state':'opposing','duration_ps':20,'energy_pj':1,'position_mm':-5,'second_pulse':second}
+    p=plan(parameter=parameter,start=start,stop=stop,step=step,pulse=pulse)
+    sweep=PulseSweep(p,tmp_path)
+    try:
+        while sweep.status=='running':sweep.advance(7)
+        assert len(sweep.completed)==3
+        for row in sweep.completed:
+            assert row['status']=='complete'
+            first,other=row['initial_pulses']
+            assert first['direction']=='right' and other['direction']=='left'
+            for key,value in second.items():assert other[key]==value
+            key='energy_pj' if parameter=='initial_energy_pj' else 'duration_ps'
+            assert first[key]==row['value']
+            assert row['initial_energy_pj']==(row['value']+2 if key=='energy_pj' else 3)
+            assert row['energy_ratio']==pytest.approx(1,rel=2e-12)
+        assert sweep.initial_profile['pulse_count']==2
+        assert sweep.plan['pulse']['second_pulse']==second
+    finally:sweep.close()
 
 
 @pytest.mark.parametrize('window',[20,1e6])

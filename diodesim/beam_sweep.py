@@ -66,6 +66,28 @@ class CarrierHistory:
         return result
 
 
+def pulse_fwhm_ps(line, dt):
+    """Nearest half-maximum crossings around the strongest peak on a ring."""
+    line = np.asarray(line)
+    if len(line)<2 or not np.isfinite(line).all():
+        return None
+    peak = int(np.argmax(line))
+    half = float(line[peak])/2
+    if half<=0:
+        return None
+    below = np.flatnonzero(line<=half)
+    if not len(below):
+        return None
+    n = len(line)
+    distances = (below-peak)%n
+    crossings = []
+    for direction,distance in ((1,int(distances.min())),(-1,n-int(distances.max()))):
+        inside = float(line[(peak+direction*(distance-1))%n])
+        outside = float(line[(peak+direction*distance)%n])
+        crossings.append(distance-1+(inside-half)/(inside-outside))
+    return float(sum(crossings)*dt)
+
+
 def pulse_profile(line, dt, requested_x_um, actual_x_um, window_ps):
     """Keep a bounded lineout with its peak and its original cavity time."""
     peak = int(np.argmax(line))
@@ -91,7 +113,8 @@ def pulse_profile(line, dt, requested_x_um, actual_x_um, window_ps):
         selected_window = window_curve(window_ps)
     return {**selected_window,
         'actual_x_um':float(actual_x_um),'requested_x_um':requested_x_um,
-        'peak_time_ps':(peak+.5)*dt,'roundtrip_ps':n*dt,'windows':windows}
+        'peak_time_ps':(peak+.5)*dt,'roundtrip_ps':n*dt,'windows':windows,
+        'fwhm_ps':pulse_fwhm_ps(line,dt)}
 
 
 def final_observation(solver, scale, x_um, window_ps):
@@ -123,6 +146,8 @@ class PulseSweep:
         parameter, value = self.plan['parameter'], self.plan['values'][index]
         if parameter == 'initial_energy_pj':
             pulse['energy_pj'] = value
+        elif parameter == 'duration_ps':
+            pulse['duration_ps'] = value
         else:
             config = config.changed(**{parameter:value})
         bench = BeamTest(config, pulse, self.directory)
@@ -163,9 +188,13 @@ class PulseSweep:
                 self.initial_profile = pulse_profile(b.initial[:,ix]*b.scale, c.dt_ps,
                                                      x_um, s.x_um[ix], window_ps)
                 self.initial_profile['energy_pj'] = b.energy
+                self.initial_profile['duration_ps'] = b.fwhm
+                self.initial_profile['pulse_count'] = len(b.pulses)
             self.completed.append({'value': value, 'status': 'complete', 'steps': s.step_number,
                 'dt_ps': c.dt_ps, 'elapsed_ps': s.step_number*c.dt_ps,
-                'initial_energy_pj': b.energy, 'energy_pj': energy,
+                'initial_energy_pj': b.energy, 'initial_duration_ps': b.fwhm, 'energy_pj': energy,
+                'initial_pulses': copy.deepcopy(b.pulses),
+                'final_fwhm_ps': profile['fwhm_ps'],
                 'energy_ratio': energy/b.energy, 'seconds': time.monotonic()-self.started,
                 'warnings': list(b.warnings),'profile':profile,
                 'carrier_history':carrier_history})

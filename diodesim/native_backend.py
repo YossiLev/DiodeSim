@@ -62,15 +62,16 @@ def advance(solver, steps, progress=None):
     gain = solver.gain_mask[:, None]
     shape = solver.carriers.shape
     bias = c.absorber_bias_v/4.8
+    gain_tau,absorber_tau = c.recovery_times_ps
 
     def grid(value):
         return np.ascontiguousarray(np.broadcast_to(value, shape), dtype=np.float64)
 
     enabled = np.where(gain, solver.test_options["gain_enabled"], solver.test_options["absorber_enabled"])
     passive = solver.test_options["passive_losses_enabled"]
-    constants = [grid(1/np.where(gain, c.gain_recovery_ps, c.absorber_recovery_ps/bias**2)),
+    constants = [grid(1/np.where(gain, gain_tau, absorber_tau/bias**2)),
         grid(np.where(enabled, np.where(gain,c.gain_saturation_ps,c.absorber_saturation_ps), np.inf)),
-        grid(np.where(gain, solver.pump/c.gain_recovery_ps, 0)*solver.stripe),
+        grid(np.where(gain, solver.pump/gain_tau, 0)*solver.stripe),
         grid(~gain), grid(np.where(gain, c.alpha_gain, c.alpha_absorber)*enabled),
         grid(np.where(gain, c.gain_coefficient_mm, c.absorption_coefficient_mm*bias)*solver.stripe*enabled),
         grid(np.where(gain, -.3*c.gain_coefficient_mm, -c.absorption_coefficient_mm*bias)*solver.stripe*enabled

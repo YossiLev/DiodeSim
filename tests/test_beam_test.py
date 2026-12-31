@@ -10,6 +10,135 @@ def config(**updates):
     return Configuration.from_dict({'nx':32,'nz':20,'arm_mode':'delay_only',**updates})
 
 
+@pytest.mark.parametrize('backend',['python','c'])
+@pytest.mark.parametrize('k',[1,5])
+def test_physical_z_lineout_shows_opposing_air_motion(tmp_path,monkeypatch,backend,k):
+    monkeypatch.setenv('DIODESIM_BACKEND',backend)
+    cfg=config(nz=120,temporal_substeps=k)
+    b=BeamTest(cfg,{'initial_state':'opposing','duration_ps':10,'position_mm':-5,
+        'second_pulse':{'position_mm':10}},tmp_path)
+    try:
+        before=b.snapshot()['spatial']
+        def peak(profile,key):return profile['z_mm'][int(np.argmax(profile[key]))]
+        tol=C_MM_PS*cfg.dt_ps*(k/2+1)
+        assert peak(before,'rightward')==pytest.approx(-7.5,abs=tol)
+        assert peak(before,'leftward')==pytest.approx(7.5,abs=tol)
+        np.testing.assert_allclose(before['total'],np.array(before['rightward'])+before['leftward'],rtol=1e-15)
+        assert before['half_range_mm']==20
+        assert np.all(np.diff(before['z_mm'])>0)
+        b.solver.advance(20)
+        after=b.snapshot()['spatial']
+        assert peak(after,'rightward')-peak(before,'rightward')==pytest.approx(20*C_MM_PS*cfg.dt_ps,abs=1e-10)
+        assert peak(after,'leftward')-peak(before,'leftward')==pytest.approx(-20*C_MM_PS*cfg.dt_ps,abs=1e-10)
+        arrays=[a.copy() for a in blocks(b.solver)]
+        shifted=b.snapshot(80,37,20,-50)['spatial']
+        assert shifted==after,'Physical positions are independent of the temporal chart controls'
+        wide=b.snapshot(spatial_x_um=80,spatial_half_range_mm=1e6)['spatial']
+        assert len(wide['z_mm'])<=2000
+        assert wide['requested_x_um']==80
+        assert wide['actual_x_um']==b.solver.x_um[np.argmin(abs(b.solver.x_um-80))]
+        assert wide['z_mm'][0]==pytest.approx(wide['cavity_limits_mm'][0])
+        assert wide['z_mm'][-1]==pytest.approx(wide['cavity_limits_mm'][1])
+        assert b.solver.step_number==20
+        for original,current in zip(arrays,blocks(b.solver)):
+            np.testing.assert_array_equal(original,current)
+    finally:b.close()
+
+
+@pytest.mark.parametrize('orientation',['absorber_right','absorber_left'])
+def test_physical_z_sections_and_total_density_scale(tmp_path,orientation):
+    b=BeamTest(config(nz=40,temporal_substeps=5,orientation=orientation,power_density_scale=2.5),
+               {'duration_ps':20},tmp_path)
+    try:
+        b.solver.plus.fill(2);b.solver.plus_history.fill(2)
+        b.solver.minus.fill(3);b.solver.minus_history.fill(3)
+        p=b.snapshot(spatial_half_range_mm=2)['spatial']
+        assert p['z_mm'][0]==pytest.approx(-2)
+        assert p['z_mm'][-1]==pytest.approx(2)
+        np.testing.assert_allclose(p['rightward'],10)
+        np.testing.assert_allclose(p['leftward'],22.5)
+        np.testing.assert_allclose(p['total'],32.5)
+        sections=p['diode_sections']
+        assert sections[0]['start']==-2.5 and sections[1]['end']==2.5
+        assert [s['section'] for s in sections]==(['gain','absorber'] if orientation=='absorber_right' else ['absorber','gain'])
+        assert sections[0]['end']==(2 if orientation=='absorber_right' else -2)
+    finally:b.close()
+
+
+@pytest.mark.parametrize('settings',[{'spatial_half_range_mm':0},{'spatial_half_range_mm':-1},
+    {'spatial_half_range_mm':float('nan')},{'spatial_half_range_mm':float('inf')},
+    {'spatial_x_um':1e6},{'spatial_x_um':float('nan')}])
+def test_physical_z_view_rejects_invalid_controls(tmp_path,settings):
+    b=BeamTest(config(),{'duration_ps':20},tmp_path)
+    try:
+        with pytest.raises(ValueError):b.snapshot(**settings)
+    finally:b.close()
+
+
+@pytest.mark.parametrize('backend',['python','c'])
+@pytest.mark.parametrize('k',[1,5])
+def test_two_opposing_seeds_match_independent_pulses_and_conserve_energy(tmp_path,monkeypatch,backend,k):
+    monkeypatch.setenv('DIODESIM_BACKEND',backend)
+    cfg=config(temporal_substeps=k)
+    first={'duration_ps':20,'width_um':50,'energy_pj':2,'position_mm':1,'order':0}
+    second={'duration_ps':30,'width_um':75,'energy_pj':3,'position_mm':4,'order':1}
+    spec={**first,'initial_state':'opposing','second_pulse':second}
+    pair=BeamTest(cfg,spec,tmp_path)
+    a=BeamTest(cfg,{**first,'direction':'right'},tmp_path)
+    b=BeamTest(cfg,{**second,'direction':'left'},tmp_path)
+    try:
+        state=pair.snapshot(view_ps=0)
+        assert state['initial_state']=='opposing'
+        assert [p['direction'] for p in state['pulses']]==['right','left']
+        assert [p['energy_pj'] for p in state['pulses']]==[2,3]
+        assert state['initial_energy_pj']==pytest.approx(5,rel=3e-14)
+        assert pair.center_ps==a.center_ps
+        assert pair.pulses[1]['center_ps']==b.center_ps
+        for name in ('plus','minus','plus_history','minus_history'):
+            np.testing.assert_allclose(getattr(pair.solver,name),getattr(a.solver,name)+getattr(b.solver,name),rtol=2e-14,atol=1e-16)
+        for side in ('left','right'):
+            for name in ('buffer','history'):
+                expected=getattr(getattr(a.solver,side),name)+getattr(getattr(b.solver,side),name)
+                np.testing.assert_allclose(getattr(getattr(pair.solver,side),name),expected,rtol=2e-14,atol=1e-16)
+        for bench in (pair,a,b):bench.solver.advance(137)
+        for name in ('plus','minus','carriers'):
+            if name!='carriers':
+                np.testing.assert_allclose(getattr(pair.solver,name),getattr(a.solver,name)+getattr(b.solver,name),rtol=2e-12,atol=1e-14)
+            else:np.testing.assert_array_equal(pair.solver.carriers,a.solver.carriers)
+        assert pair.snapshot()['energy_ratio']==pytest.approx(1,rel=5e-13)
+        assert spec['second_pulse']==second
+        assert 'direction' not in second
+    finally:pair.close();a.close();b.close()
+
+
+@pytest.mark.parametrize('backend',['python','c'])
+def test_opposing_pulses_bleach_shared_absorber_with_both_intensities(tmp_path,monkeypatch,backend):
+    monkeypatch.setenv('DIODESIM_BACKEND',backend)
+    cfg=config(nz=40,temporal_substeps=5)
+    pair=BeamTest(cfg,{'initial_state':'opposing','duration_ps':10,'position_mm':4.75,
+        'energy_pj':.1,'absorber_enabled':True,'second_pulse':{'energy_pj':.2,'position_mm':4.75}},tmp_path)
+    try:
+        s=pair.solver
+        iz=int(np.argmin(abs(s.z_mm-4.75)));ix=int(np.argmin(abs(s.x_um)))
+        # Put both pulse centers at the same physical absorber position.
+        assert s.gain_mask[iz]==False
+        intensity=abs(s.plus[iz,ix])**2+abs(s.minus[iz,ix])**2
+        assert abs(s.plus[iz,ix])>0 and abs(s.minus[iz,ix])>0
+        tau=cfg.recovery_times_ps[1]/(cfg.absorber_bias_v/4.8)**2
+        rate=1/tau+intensity/cfg.absorber_saturation_ps
+        expected=(intensity/cfg.absorber_saturation_ps)/rate*(1-np.exp(-rate*cfg.dt_ps))
+        s.advance(1)
+        assert s.carriers[iz,ix]==pytest.approx(expected,rel=2e-13,abs=1e-15)
+    finally:pair.close()
+
+
+@pytest.mark.parametrize('second',[[],{'energy_pj':-1},{'width_um':0},{'duration_ps':0},
+    {'position_mm':1e8},{'order':1.5},{'direction':'right'}])
+def test_opposing_second_pulse_validation(tmp_path,second):
+    with pytest.raises(ValueError):
+        BeamTest(config(),{'initial_state':'opposing','duration_ps':20,'second_pulse':second},tmp_path)
+
+
 @pytest.mark.parametrize('orientation',['absorber_left','absorber_right'])
 @pytest.mark.parametrize('k',[1,5])
 def test_diode_chart_sections(tmp_path,orientation,k):
@@ -195,10 +324,13 @@ def test_validation(tmp_path,spec):
     with pytest.raises(ValueError):BeamTest(config(),spec,tmp_path)
 
 
-def test_test_switches_checkpoint_replay(tmp_path,monkeypatch):
+@pytest.mark.parametrize('paired',[False,True])
+def test_test_switches_checkpoint_replay(tmp_path,monkeypatch,paired):
     from diodesim.solver import TravelingWaveSolver
     monkeypatch.setenv('DIODESIM_BACKEND','c')
-    b=BeamTest(config(),{'duration_ps':20,'gain_enabled':True},tmp_path)
+    spec={'duration_ps':20,'gain_enabled':True}
+    if paired:spec.update(initial_state='opposing',second_pulse={'position_mm':4,'energy_pj':2})
+    b=BeamTest(config(),spec,tmp_path)
     try:
         b.solver.advance(31)
         b.solver.save(tmp_path/'test.npz')

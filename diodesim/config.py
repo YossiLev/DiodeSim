@@ -6,6 +6,7 @@ from .arm_optics import midpoint_mm, validate_geometry
 
 C_MM_PS = 0.299792458
 RF_RECORD_WINDOWS = 100
+RECOVERY_EPSILON_PS = 1e-9
 
 
 def rf_sampling(samples, dt_ps):
@@ -58,6 +59,12 @@ class Configuration:
     right_c_inv_m: float = 0.0
     grating_gdd_ps2: float = 2.0
     filter_bandwidth_thz: float = 1.0
+
+    @property
+    def recovery_times_ps(self):
+        """Safe gain and 4.8 V absorber reference times; preserve raw inputs."""
+        return (max(self.gain_recovery_ps, RECOVERY_EPSILON_PS),
+                max(self.absorber_recovery_ps, RECOVERY_EPSILON_PS))
 
     @property
     def length_mm(self):
@@ -190,11 +197,14 @@ class Configuration:
             raise ValueError("Unknown diode orientation")
         positive = ["wavelength_nm", "gain_length_mm", "absorber_length_mm", "stripe_width_um",
                     "window_width_um", "group_index", "effective_index", "fundamental_mhz",
-                    "absorber_bias_v", "gain_recovery_ps", "absorber_recovery_ps",
+                    "absorber_bias_v",
                     "gain_saturation_ps", "absorber_saturation_ps", "filter_bandwidth_thz"]
         for name in positive:
             if not 1e-9 <= getattr(cfg, name) <= 1e7:
                 raise ValueError(f"{name} must be between 1e-9 and 10,000,000")
+        for name in ("gain_recovery_ps", "absorber_recovery_ps"):
+            if not 0 <= getattr(cfg, name) <= 1e7:
+                raise ValueError(f"{name} must be between 0 and 10,000,000")
         for name in ["gain_current_a", "gain_coefficient_mm", "absorption_coefficient_mm",
                      "internal_loss_mm", "noise_amplitude"]:
             if not 0 <= getattr(cfg, name) <= 100:

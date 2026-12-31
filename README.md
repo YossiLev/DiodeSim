@@ -559,7 +559,7 @@ to a shorter window needs no missing-history padding. GDD remains inactive if th
 run uses delay-only arms or bypasses the temporal filter. This does not switch
 those modes. No C rebuild is required for this feature; restart and refresh.
 
-### Independent single-pulse test bench
+### Independent pulses test bench
 
 Menu07 creates a separate, noise-free test state from the current Experiment
 setup and Optics editors on every Create/reset. Start new run is not required. Optics supplies current lenses/mirrors, wavelength, group
@@ -567,6 +567,32 @@ index, chip length (preserving Setup gain/absorber ratio) and stripe width. Setu
 supplies grid/material parameters and the arm bypass mode; the Optics temporal
 filter checkbox is used. Invalid settings preserve the existing test. It does not pause, reset or otherwise mutate the main simulation.
 The sidebar buttons still control the main run; use the controls on the test page.
+
+**Initial state** offers Rightward, Leftward, or Two opposing. In Two opposing,
+the primary fields define rightward pulse 1; a second group defines leftward pulse
+2 with independent FWHM, Gaussian radius, energy, physical center and HG order.
+Both use the same material switches and start in one shared carrier state. Each
+seed is normalized to its own requested energy before complex fields are added;
+no combined-field renormalization is applied. Same-branch envelope overlap near a
+mirror can contribute coherent cross terms to the initial total and is reported.
+Energy cards include all stored light. Selecting Two opposing defaults the plot
+window to Full cavity window so both unfolded traveling branches are visible.
+An explicitly selected narrower zoom stays around pulse 1's initial center.
+
+The chart below the carrier map folds both traveling branches onto physical z
+relative to the diode center and displays their summed power density (W/µm).
+It has independent lateral-x and half-range controls, defaulting to x0 and±20mm,
+with gain/absorber shading. Opposing pulses move in opposite physical directions.
+This is an instantaneous, display-only view of unique material/substep and arm-ring
+samples; temporal-chart shifts do not apply. Arms retain their facet-referred
+lumped spatial maps. Coordinates respect material group velocity, air velocity
+and the modeled mirror positions. Larger views preserve extrema with bounded
+transport rather than changing the solver grid.
+
+Pulse-energy and duration sweeps vary pulse 1 only, keeping pulse 2 fixed. Material
+and optics sweeps affect their shared configuration. Sweep energy ratios use total
+initial energy; final FWHM still describes the strongest final lobe at the selected
+overlay x. Per-point `initial_pulses` metadata records both definitions.
 
 1. Define intensity temporal FWHM (ps), Gaussian-envelope1/e² intensity radius
    (µm at a diode-facet reference), horizontal HG order0–3, energy (pJ), explicit
@@ -608,22 +634,34 @@ profile may differ from the request; relative errors above 1% are reported.
 Arm lineouts use facet-referred coordinates, not the beam between
 individual laboratory lenses. Initial z placement is approximate at material
 section/substep resolution. TEM labels describe the injected horizontal order,
-not enforced cavity eigenmodes. Multiple-pulse initialization is later scope.
+not enforced cavity eigenmodes. Initial state supports one pulse or two opposing pulses.
 
 The original intensity map is an immutable float64 temporary disk map, removed
 on replacement/server shutdown; tests are not currently portable checkpoints.
 Native ABI12 supports the test switches. Rebuild, restart and hard-refresh after
 updating to this feature. No new dependencies.
 
-### Single-pulse parameter sweeps
+### Pulse parameter sweeps
 
 The test bench includes a separate **Start sweep** section: current pulse definition
 and Setup/Optics, parameter start/end/positive step, and exact time steps per point.
 A fresh noise-free pulse and biased carrier equilibrium are created for every
 value. Final stored-field energy (pJ) is plotted against the parameter as points
-finish; the table also records energy ratio and elapsed ps. Initial pulse energy (pJ) is also sweepable: each point overrides the pulse energy
+finish; the table also records energy ratio, final intensity FWHM (ps) and elapsed
+ps. FWHM is measured at the selected pulse-overlay x from full-resolution samples
+after the final step, using the nearest interpolated half-maximum crossings around
+the strongest peak on the periodic cavity. It is independent of chart zoom/scale;
+unavailable widths show a dash. Sweep JSON includes `final_fwhm_ps` (null if
+unmeasurable). Initial pulse energy (pJ) is also sweepable: each point overrides the pulse energy
 while current and other settings stay fixed. Energy ratio reports E_out/E_in for
-gain/saturation comparisons. Gain current, absorber bias, GDD and output fraction
+gain/saturation comparisons. Intensity FWHM (ps) is also sweepable, varying initial
+duration at fixed initial pulse energy. The range uses the ordinary pulse-duration
+limits (at least 2 dt and at most one eighth of the cavity period). The original
+overlay identifies its reference FWHM. Gain recovery and absorber recovery at 4.8 V (ps) are
+also sweepable, including zero. Both solvers use max(value, 1e-9 ps) internally for
+these recovery inputs, preserving entered values in configuration and results;
+absorber voltage scaling is applied afterward. Enable the corresponding material
+interaction for recovery scans. Gain current, absorber bias, GDD and output fraction
 use the same parameter laws as the ordinary bench.
 The relevant interaction/filter must be enabled, and the pulse must reach it.
 Nominal collision position is unavailable with mirror-derived geometry.

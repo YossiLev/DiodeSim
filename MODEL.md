@@ -36,7 +36,10 @@ determine the local complex field multiplier. Internal loss and an amplitude–p
 factor are included phenomenologically. This is not a semiconductor Bloch model.
 
 The **assumed**, unmeasured bias laws are qa(V)=qa(4.8 V) V/4.8 V and
-τa(V)=τa(4.8 V)(4.8 V/V)². They are exposed in Setup so they can be replaced by measured
+τa(V)=τa(4.8 V)(4.8 V/V)². Recovery inputs accept zero and remain unchanged in
+configuration/checkpoint files; both backends use max(input, 1e-9 ps) for the gain
+time and the absorber reference time before applying the voltage scaling. This is
+a numerical floor, not a measured recovery time. They are exposed in Setup so they can be replaced by measured
 curves; a sweep of voltage currently tests these assumptions, not a calibrated device.
 
 Noise has independent PCG64 streams for initialization and for each propagation
@@ -681,6 +684,28 @@ and temporal Gaussian amplitude filtering, retaining GDD and spatial operators.
 Standard simulations default to all three switches enabled. Optional checkpoint
 metadata retains these switches for deterministic solver replay; ABI12 adds the
 native lossless flag without adding persistent arrays to main checkpoints.
+
+The pulse bench can seed one rightward/leftward pulse or two opposing pulses.
+For the pair, each Gaussian/HG complex seed has its own duration, transverse mode,
+center and energy. Each is normalized against unique numerical residence cells
+before addition into the same fields/histories. A second solver or carrier state
+is not created. Seeds retain the deterministic facet-reference phase convention;
+same-branch envelope overlap near mirrors can change the combined energy through
+coherent cross terms, which are preserved and reported rather than renormalized.
+Opposite material directions still couple through shared population saturation
+under the existing intensity-sum law; this adds no coherent carrier grating or
+new collision physics. Single-pulse legacy direction definitions remain accepted.
+
+The test's physical-z lineout folds each arm ring at its mirror, assigns outgoing
+and returning samples to the corresponding traveling direction, and interpolates
+directional intensity onto a shared physical grid before addition. Material
+histories fill each section transit at dz/K spacing; the K−1 compensated arm
+samples are assigned to the two facet half-section transits at the material group
+velocity. Air samples use c. The lateral sample retains the existing arm-reference
+profile convention; no local lens-to-lens reconstruction is introduced. The result
+is C(|E+|²+|E−|²) in W/µm without an optical-fringe cross term, centered at L/2 and
+clipped to the requested range and modeled mirrors. Extrema-preserving transport
+reduction follows summation. This readout never modifies fields or RNG state.
 
 A test's scalar energy estimate sums unique residence samples in its two material
 traveling branches and two arm rings. Each material direction stores

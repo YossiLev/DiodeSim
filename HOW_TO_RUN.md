@@ -236,10 +236,27 @@ reports the zero-filled prefix and resulting transient. GDD remains bypassed if
 the current run bypasses temporal filtering. Restart the Python server and refresh
 the browser for this feature; the native ABI remains11, with no new C rebuild.
 
-### Single-pulse verification workflow
+### Pulse verification workflow
 
-Open **07 Single-pulse test bench**. Set the shared power-density scale in Experiment setup, then fill the pulse
+Open **07 Pulses test bench**. Set the shared power-density scale in Experiment setup, then fill the pulse
 definition, choose initial z/direction and interaction switches, and Create/reset.
+The **Initial state** choices are Rightward, Leftward and Two opposing. Two opposing
+uses the main parameters for rightward pulse 1 and reveals separate duration,
+width, energy, position and mode controls for leftward pulse 2. Both pulses share
+the interaction switches. Energy readouts total both pulses. Choosing Two opposing
+selects Full cavity window so both directional branches are visible on Create/reset.
+You can then choose a narrower window; that zoom remains around pulse 1.
+
+Below **Current carrier population N**, **Total power density versus physical z**
+shows both traveling directions added at each physical position. Zero is the diode
+center, with gain/absorber shading and facet/transition markers. Its own **Lateral
+x (µm)** input selects a lineout, and **Half-range about diode center (mm)** defaults
+to20 (−20 to+20mm). Changing either display control never advances the test.
+Opposing pulses move in opposite directions on this physical axis. The vertical
+unit is W/µm at the selected lateral sample, rather than power integrated across
+x. Time-chart shifts/window controls do not affect this chart. Outside the diode,
+the existing arm fields remain facet-referred lumped-optics profiles, not a new
+propagation calculation between lenses. The view ends at the modeled end mirrors.
 Each Create/reset reads the current Experiment setup and Optics editors directly;
 you do not need Start new run first. It rebuilds the separate
 test worker state with the current grid/material settings and lens/mirror geometry.
@@ -264,17 +281,26 @@ Rebuild with `.venv/bin/python -m diodesim.build_native` (ABI12), restart the Py
 server, then hard-refresh the browser. Ordinary main-run switches default to the
 original full gain/absorber/passive behavior.
 
-### Single-pulse parameter sweeps
+### Pulse parameter sweeps
 
-In **07 Single-pulse test bench**, fill the pulse definition and switches, then
-use **4 · Single-pulse parameter sweep**. Choose the parameter, start/end/positive
+In **07 Pulses test bench**, fill the pulse definition and switches, then
+use **4 · Pulses parameter sweep**. Choose the parameter, start/end/positive
 step, and number of finest solver time steps per pulse. Press **Start sweep**;
 Create/reset and Start new run are not prerequisites. The current Setup and
 Optics editors are captured at sweep start, then held fixed except for the swept
 parameter. Each point starts with a fresh pulse of the specified energy and fresh
 biased no-light carriers, with noise disabled. Points do not continue one another.
+The selected initial state is used at every point, including both opposing pulses.
+Energy and Intensity-FWHM ranges override pulse 1 only; pulse 2 retains its entered
+settings. Other swept material/optical parameters apply to the shared simulation.
+Energy / initial uses total initial stored energy. Final FWHM reports the strongest
+final peak at Pulse overlay x rather than tracking either pulse's identity.
 
-Initial pulse energy (pJ), bias, gain current, GDD and output fraction are available.
+Initial pulse energy (pJ), Intensity FWHM (ps), bias, gain current, gain recovery (ps), absorber recovery
+at 4.8 V (ps), GDD and output fraction are available. Recovery values may start at
+zero: calculations use max(value, 1e-9 ps), while the entered value stays in saved
+settings and sweep results. Absorber bias scaling applies after this reference-time
+floor. Enable gain for gain-recovery scans and absorber for absorber-recovery scans.
 For an initial-energy sweep, the range overrides the pulse energy field at each
 point; current and other configuration values stay fixed. Use the Energy / initial
 column for the energy gain factor E_out/E_in; enable gain interaction to study gain
@@ -284,8 +310,20 @@ number. Enable the relevant interaction switch; an inactive parameter can produc
 a flat curve. GDD requires full arms/temporal filtering, and output fraction needs
 passive losses enabled. Advance far enough to reach the affected arm or section.
 
+For an **Intensity FWHM (ps)** sweep, the range overrides the initial pulse duration
+at each point while keeping initial pulse energy fixed. Durations must span at
+least two solver time steps and at most one eighth of the cavity period, as for
+an individual test pulse. The dashed original shows the first successful point's
+input pulse, with its FWHM identified in the legend.
+
 The final stored-field energy chart and table update after each finished point.
-The table includes energy ratio and actual elapsed ps (dt times exact step count).
+The table includes energy ratio, **Final FWHM (ps)** and actual elapsed ps (dt times
+exact step count). Final FWHM measures the strongest final pulse at **Pulse overlay x**
+after the last requested step. It uses full-resolution intensity samples with
+linear interpolation of the nearest half-maximum crossings, including across the
+cavity seam. Changing the plot window, alignment or normalization does not change
+the measurement. A dash means no bounded pulse is measurable or an older result
+lacks the metric. For several separated peaks, this reports the strongest lobe.
 This first version uses time steps rather than a distance, since propagation
 speed differs in semiconductor and air. At most50 points, positive sweep step,
 1–20,000,000 time steps per point. End is included when reached by the increment.
@@ -340,8 +378,8 @@ option shows the complete advancement, including recovery after passage.
 Every fine step is sampled using the existing carrier probes; long histories are
 reduced with minima/maxima preserved in bounded time bins. Compact carrier curves
 are included in sweep JSON, with sample count and dt. Rerun sweeps after updating
-to acquire these histories. Each test still initializes a single pulse; no two-pulse
-collision initializer is introduced by these displays.
+to acquire these histories. Choose Two opposing in Initial state to initialize
+two counterpropagating pulses sharing these carrier populations.
 
 
 ### Power and energy units

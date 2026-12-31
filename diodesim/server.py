@@ -20,17 +20,19 @@ from .beam_sweep import run_pulse_sweep_worker
 
 WEB = Path(__file__).parent / "web"
 SWEEP_PARAMETERS = {"collision_mm", "absorber_bias_v", "gain_current_a", "grating_gdd_ps2", "output_fraction"}
+PULSE_SWEEP_PARAMETERS = {"initial_energy_pj", "duration_ps", "gain_recovery_ps", "absorber_recovery_ps"}
 
 
-def sweep_plan(payload, *, allow_pulse_energy=False):
+def sweep_plan(payload, *, allow_pulse_parameters=False):
     if not isinstance(payload, dict):
         raise ValueError("Sweep must be an object")
     config = Configuration.from_dict(payload.get("config", {}))
     name = payload.get("parameter")
     if config.optics_geometry is not None and name == "collision_mm":
         raise ValueError("Collision position is derived from mirror geometry; edit mirror distances instead of sweeping collision_mm")
-    pulse_energy = allow_pulse_energy and name == 'initial_energy_pj'
-    if name not in SWEEP_PARAMETERS and not pulse_energy:
+    pulse_parameter = allow_pulse_parameters and name in PULSE_SWEEP_PARAMETERS
+    pulse_energy = pulse_parameter and name == 'initial_energy_pj'
+    if name not in SWEEP_PARAMETERS and not pulse_parameter:
         raise ValueError("Unsupported sweep parameter")
     start, stop, step = (payload.get(k) for k in ("start", "stop", "step"))
     for v in [start, stop, step]:
@@ -51,6 +53,8 @@ def sweep_plan(payload, *, allow_pulse_energy=False):
     for v in values:
         if pulse_energy:
             number({'energy_pj':v},'energy_pj',1,1e-15,1e12)
+        elif name == 'duration_ps':
+            number({'duration_ps':v},'duration_ps',10,2*config.dt_ps,config.roundtrip_steps*config.dt_ps/8)
         else:
             config.changed(**{name: v})
     independent = payload.get("independent_seeds", False)
@@ -64,7 +68,7 @@ def sweep_plan(payload, *, allow_pulse_energy=False):
 def pulse_sweep_plan(payload):
     # Share parameter/range/config validation with the main sweep, but evolve
     # exact fine time steps rather than round trips and disable spontaneous noise.
-    plan = sweep_plan({**payload, 'replicates':1, 'roundtrips':1}, allow_pulse_energy=True)
+    plan = sweep_plan({**payload, 'replicates':1, 'roundtrips':1}, allow_pulse_parameters=True)
     steps = payload.get('steps')
     if type(steps) is not int or not 1 <= steps <= 20_000_000:
         raise ValueError('Steps per pulse must be an integer from 1 to 20,000,000')

@@ -26,7 +26,7 @@ function showContinueChanges(){
 }
 let defaults, draft, state, saved = [], comparison = null, polling = false, busy = false;
 let fixedMapPeak = null, studyState = null, diodeMoment = "0", pendingStudyAction = null;
-const titles = {overview:"Cavity overview",diode:"Inside the diode",diagnostics:"Output diagnostics",setup:"Experiment setup",studies:"Sweeps & comparison",optics:"Optics test bed",beamtest:"Single-pulse test bench"};
+const titles = {overview:"Cavity overview",diode:"Inside the diode",diagnostics:"Output diagnostics",setup:"Experiment setup",studies:"Sweeps & comparison",optics:"Optics test bed",beamtest:"Pulses test bench"};
 
 // This browser preference is independent of simulation configuration/checkpoints.
 const textPreferenceKey = "diodesim.largeText";
@@ -71,7 +71,7 @@ function buildForm() {
     arm:[["arm_mode","External-arm calculation"],["temporal_filter_enabled","Left-arm grating / bandwidth filter"],["collision_mm","Nominal collision z (mm)","Derived equal-spacing optical midpoint; actual pulse positions are not prescribed"],
       ["output_fraction","Output power fraction (0–1)"],["grating_gdd_ps2","Grating GDD / arm visit (ps²)"],["filter_bandwidth_thz","Lumped filter RMS bandwidth (THz)","Provisional replacement for a calibrated material bandwidth"],
       ["left_b_m","Left arm B (m)"],["right_b_m","Right arm B (m)"],["left_c_inv_m","Left arm C (m⁻¹)"],["right_c_inv_m","Right arm C (m⁻¹)"]],
-    material:[["gain_recovery_ps","Gain recovery (ps)"],["absorber_recovery_ps","Absorber recovery at 4.8 V (ps)","Assumed τ ∝ (4.8 / V)²"],
+    material:[["gain_recovery_ps","Gain recovery (ps)","Zero accepted; calculations use at least 1e-9 ps"],["absorber_recovery_ps","Absorber recovery at 4.8 V (ps)","Zero accepted; reference time uses at least 1e-9 ps, then assumed τ ∝ (4.8 / V)²"],
       ["gain_coefficient_mm","Gain coefficient (mm⁻¹)"],["absorption_coefficient_mm","Absorption at 4.8 V (mm⁻¹)","Assumed absorption ∝ V / 4.8"],
       ["internal_loss_mm","Internal loss (mm⁻¹)"],["power_density_scale","Power-density scale W / (µm · a.u.)","Vertical mode already integrated; shared by output diagnostics and test pulses. Changing this scale changes the physical interpretation of saturation settings."],["gain_saturation_ps","Gain saturation scale (a.u.·ps)"],["absorber_saturation_ps","Absorber saturation scale (a.u.·ps)"],
       ["alpha_gain","Gain amplitude–phase factor"],["alpha_absorber","Absorber amplitude–phase factor"]],
@@ -164,14 +164,15 @@ function chart(id, series, xlabel, ylabel="Normalized value", bounds=null, xGrid
   ctx.fillStyle="#617c89";ctx.textAlign="left";ctx.fillText(ylabel,l,14*textScale);ctx.textAlign="center";ctx.fillText(xlabel,l+(w-l-r)/2,h-7*textScale);
   if(series.some(a=>a.phase||a.carrier)){ctx.textAlign="right";ctx.fillText(series.some(a=>a.phase)?"Phase (rad)":"Carrier N",w-5,14*textScale);}
   ctx.save();ctx.beginPath();ctx.rect(l,t,w-l-r,h-t-b);ctx.clip();
-  if(regions?.period_ps>0){
-    const period=regions.period_ps;
+  if(regions?.sections?.length){
+    const period=regions.period_ps||0;
     ctx.save();ctx.font=`${9*textScale}px system-ui`;ctx.textAlign="center";
     for(const region of regions.sections){
-      const first=Math.ceil((xmin-region.end_ps)/period);
-      const last=Math.floor((xmax-region.start_ps)/period);
+      const regionStart=region.start??region.start_ps,regionEnd=region.end??region.end_ps;
+      const first=period>0?Math.ceil((xmin-regionEnd)/period):0;
+      const last=period>0?Math.floor((xmax-regionStart)/period):0;
       for(let copy=first;copy<=last;copy++){
-        const start=region.start_ps+copy*period,end=region.end_ps+copy*period;
+        const start=regionStart+copy*period,end=regionEnd+copy*period;
         const x1=l+(start-xmin)/(xmax-xmin)*plotWidth;
         const x2=l+(end-xmin)/(xmax-xmin)*plotWidth;
         const gain=region.section==="gain";
@@ -179,7 +180,7 @@ function chart(id, series, xlabel, ylabel="Normalized value", bounds=null, xGrid
         ctx.fillRect(x1,t,x2-x1,h-t-b);
         ctx.strokeStyle=gain?"#50877e":"#8969a5";ctx.lineWidth=1;ctx.setLineDash([3,3]);
         ctx.beginPath();ctx.moveTo(x1,t);ctx.lineTo(x1,h-b);ctx.moveTo(x2,t);ctx.lineTo(x2,h-b);ctx.stroke();
-        const label=(gain?"Gain":"Absorber")+(region.direction==="right"?" →":" ←");
+        const label=(gain?"Gain":"Absorber")+(region.direction==="right"?" →":region.direction==="left"?" ←":"");
         const left=Math.max(l,x1),right=Math.min(w-r,x2);
         if(right-left>ctx.measureText(label).width+8*textScale){
           ctx.fillStyle=gain?"#386e65":"#76528f";
