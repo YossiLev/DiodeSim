@@ -706,6 +706,27 @@ profile convention; no local lens-to-lens reconstruction is introduced. The resu
 is C(|E+|²+|E−|²) in W/µm without an optical-fringe cross term, centered at L/2 and
 clipped to the requested range and modeled mirrors. Extrema-preserving transport
 reduction follows summation. This readout never modifies fields or RNG state.
+The immutable initial residence-intensity map is folded through the same geometry
+at the selected x/range for a fixed starting-shape overlay, with separate bounded
+sampling and a shared absolute power-density scale.
+
+Paired sweep final-pulse diagnostics use full unique-residence power P(t)=
+C*dx*sum_x|E|² before display reduction. Up to64 strongest local maxima above
+1e-8 of the global peak are checked for disjoint half-maximum lobes; dark/CW
+signals have no bounded pulse. Three accepted lobes mark the requested pair
+ambiguous. For two resolved lobes, minima in the two circular gaps partition all
+samples exactly once. Pulse energy is dt*sum(P) in each basin, including any
+background. FWHM uses the selected-x intensity in the basin with interpolated
+nearest half-maximum crossings, retaining null if unavailable there.
+
+Pair assignment matches final traveling direction to initial direction, including
+the outgoing/returning half of each arm. Final peak z uses the same material/arm
+folding as the physical chart but does not determine identity. A single survivor
+fills the slot matching its direction; multiple candidates in the same direction
+are ambiguous. This labels directions rather than tracking pulse history through
+mirror reflections. Each ratio uses its assigned initial pulse's configured
+energy. Null/ambiguous slots remain
+null in JSON and appear as dashes in the optional per-pulse summary columns.
 
 A test's scalar energy estimate sums unique residence samples in its two material
 traveling branches and two arm rings. Each material direction stores

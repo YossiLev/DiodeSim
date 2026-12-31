@@ -121,6 +121,7 @@ vm.runInContext(fs.readFileSync('diodesim/web/beam-test.js','utf8'),context);
       x:[-(width||1000)/2,0,(width||1000)/2],y:[peak/2,peak,peak/3],window_ps:width||1000}]))});
   sweepResponse={status:'complete',total:3,plan:{parameter:'initial_energy_pj'},
     completed:[{status:'complete',value:1,profile:profile(998,4),elapsed_ps:1000,final_fwhm_ps:12.5,
+      final_pulses:[{energy_pj:2,energy_ratio:1.5,fwhm_ps:12},null],
       carrier_history:{actual_x_um:1,requested_x_um:1,
         gain:{x:[0,100,900,1000],y:[.8,.5,.7,.8],z_mm:2},
         absorber:{x:[0,100,900,1000],y:[0,.2,.9,.1],z_mm:4.75}}},
@@ -136,6 +137,17 @@ vm.runInContext(fs.readFileSync('diodesim/web/beam-test.js','utf8'),context);
   const tableWidths=()=>$('test-sweep-results').children.map(row=>row.children[4].textContent);
   assert.deepEqual(tableWidths(),['12.5','—','—'],'Final FWHM column handles measured, unavailable and legacy values');
   assert.equal($('test-sweep-results').children[0].children.length,6);
+  const beforeToggle=requests.length;
+  $('test-sweep-separated').checked=true;$('test-sweep-separated').onchange();
+  assert.equal($('test-sweep-results').children[0].children.length,12);
+  assert.deepEqual($('test-sweep-results').children[0].children.slice(5,11).map(cell=>cell.textContent),
+    ['2','1.5','12','—','—','—']);
+  assert.deepEqual($('test-sweep-results').children[1].children.slice(5,11).map(cell=>cell.textContent),Array(6).fill('—'));
+  assert.equal($('test-sweep-p1-energy-head').hidden,false);
+  $('test-sweep-separated').checked=false;$('test-sweep-separated').onchange();
+  assert.equal($('test-sweep-results').children[0].children.length,6);
+  assert.equal($('test-sweep-p1-energy-head').hidden,true);
+  assert.equal(requests.length,beforeToggle,'Separate table metrics can be toggled without rerunning/fetching');
   const pulseChart=()=>charts.get('test-sweep-profiles');
   const sample=(axis,i)=>Array.from(pulseChart().curves,curve=>curve[axis][i]);
   assert.deepEqual(sample('x',1),[0,0,0,0]);
@@ -199,20 +211,29 @@ vm.runInContext(fs.readFileSync('diodesim/web/beam-test.js','utf8'),context);
     carriers:{gain_mean:.8,absorber_mean:0},
     warnings:[],position_limits_mm:[-350,355]};
   snapshotResponse.spatial={z_mm:[-20,-2.5,0,2.5,20],total:[0,1,2,1,0],
+    initial:{z_mm:[-20,-2.5,0,2.5,20],total:[0,4,0,4,0]},
     half_range_mm:20,requested_x_um:0,actual_x_um:1,
     diode_sections:[{start:-2.5,end:2,section:'gain'},{start:2,end:2.5,section:'absorber'}]};
   await context.DiodeBeamTest.refresh();
   const displayedSections=()=>JSON.parse(JSON.stringify(charts.get('test-chart').regions.sections));
   assert.deepEqual(displayedSections(),[{...sections[0],start_ps:25,end_ps:83.4}]);
   assert.equal(charts.get('test-chart').regions.period_ps,1000);
-  assert.deepEqual(Array.from(charts.get('test-spatial-chart').bounds),[-20,20,0,2]);
+  assert.deepEqual(Array.from(charts.get('test-spatial-chart').bounds),[-20,20,0,4],'Both curves share a scale that includes the initial peak');
   assert.equal(charts.get('test-spatial-chart').curves[0].y,snapshotResponse.spatial.total);
+  for(const id of ['test-chart','test-spatial-chart']){
+    const curves=charts.get(id).curves;
+    assert.equal(curves[0].color,'teal');
+    assert.notEqual(curves[0].dashed,true);
+    assert.equal(curves[1].color,'orange');
+    assert.equal(curves[1].dashed,true);
+  }
+  assert.equal(charts.get('test-spatial-chart').curves[1].y,snapshotResponse.spatial.initial.total);
   assert.equal(charts.get('test-spatial-chart').regions.period_ps,undefined,'Spatial diode is not repeated');
   assert.deepEqual(Array.from(charts.get('test-chart').bounds),[-50,50,0,1],'Viewport stays fixed so the whole picture moves');
   assert.match($('test-diode-caption').textContent,/58\.3737.*ps per passage/);
   $('test-shift').value='37';await $('test-shift').onchange();
   assert.deepEqual(displayedSections(),[{...sections[0],start_ps:25,end_ps:83.4}],'Additional current shift leaves diode markers fixed');
-  assert.deepEqual(Array.from(charts.get('test-spatial-chart').bounds),[-20,20,0,2],'Time shifts leave physical z fixed');
+  assert.deepEqual(Array.from(charts.get('test-spatial-chart').bounds),[-20,20,0,4],'Time shifts leave physical z fixed');
   $('test-plot-shift').value='-40';await $('test-plot-shift').onchange();
   const sharedShift=requests.filter(r=>r.path==='/api/test/lineout').at(-1).body;
   assert.equal(sharedShift.plot_shift_ps,-40);

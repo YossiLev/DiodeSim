@@ -583,6 +583,10 @@ The chart below the carrier map folds both traveling branches onto physical z
 relative to the diode center and displays their summed power density (W/µm).
 It has independent lateral-x and half-range controls, defaulting to x0 and±20mm,
 with gain/absorber shading. Opposing pulses move in opposite physical directions.
+Starting shapes are overlaid as dashed orange lines; current shapes are solid
+teal, using the same physical scale. The temporal Initial versus current pulse
+chart uses those same styles. The physical reference comes from the immutable
+initial intensity map and stays fixed while the fields evolve.
 This is an instantaneous, display-only view of unique material/substep and arm-ring
 samples; temporal-chart shifts do not apply. Arms retain their facet-referred
 lumped spatial maps. Coordinates respect material group velocity, air velocity
@@ -652,7 +656,14 @@ ps. FWHM is measured at the selected pulse-overlay x from full-resolution sample
 after the final step, using the nearest interpolated half-maximum crossings around
 the strongest peak on the periodic cavity. It is independent of chart zoom/scale;
 unavailable widths show a dash. Sweep JSON includes `final_fwhm_ps` (null if
-unmeasurable). Initial pulse energy (pJ) is also sweepable: each point overrides the pulse energy
+unmeasurable). An optional summary-table checkbox adds per-pulse energy, ratio to
+that pulse's initial energy, and FWHM for two-opposing results. Final traveling
+directions match their corresponding initial directions, independent of left/right
+positions. Energies partition
+full-resolution laterally integrated power at the valleys between resolved lobes;
+FWHM uses the selected lateral lineout. Missing/unresolved metrics show a dash.
+These are stored for every paired sweep so the columns can be toggled after
+completion; JSON exports `final_pulses` and `pulse_detection`. Initial pulse energy (pJ) is also sweepable: each point overrides the pulse energy
 while current and other settings stay fixed. Energy ratio reports E_out/E_in for
 gain/saturation comparisons. Intensity FWHM (ps) is also sweepable, varying initial
 duration at fixed initial pulse energy. The range uses the ordinary pulse-duration

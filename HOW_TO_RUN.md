@@ -254,7 +254,10 @@ x (µm)** input selects a lineout, and **Half-range about diode center (mm)** de
 to20 (−20 to+20mm). Changing either display control never advances the test.
 Opposing pulses move in opposite directions on this physical axis. The vertical
 unit is W/µm at the selected lateral sample, rather than power integrated across
-x. Time-chart shifts/window controls do not affect this chart. Outside the diode,
+x. The starting shapes are dashed orange and the current shapes solid teal, on
+one shared physical scale, matching the Initial versus current pulse chart.
+Starting shapes remain fixed as the pulses advance and can be resampled with the
+spatial x/range controls. Time-chart shifts/window controls do not affect this chart. Outside the diode,
 the existing arm fields remain facet-referred lumped-optics profiles, not a new
 propagation calculation between lenses. The view ends at the modeled end mirrors.
 Each Create/reset reads the current Experiment setup and Optics editors directly;
@@ -324,6 +327,25 @@ linear interpolation of the nearest half-maximum crossings, including across the
 cavity seam. Changing the plot window, alignment or normalization does not change
 the measurement. A dash means no bounded pulse is measurable or an older result
 lacks the metric. For several separated peaks, this reports the strongest lobe.
+
+For two-opposing sweeps, check **Show separate final metrics for pulse 1 and pulse
+2** above the summary table. It adds each pulse's final energy (pJ), energy / its
+own initial energy, and FWHM (ps), alongside the existing totals. Pulse labels keep
+their initial traveling directions: final rightward ↔ initial rightward, final
+leftward ↔ initial leftward, regardless of spatial order. You may toggle the columns
+after completion
+without rerunning; all new two-pulse results retain these measurements in JSON.
+
+Detection uses full-resolution total power integrated across lateral x. Resolved
+half-maximum lobes are divided at the intervening power minima, and energy is
+integrated across each full basin without subtracting background. FWHM uses the
+selected Pulse overlay x inside that basin. No pulse, an unavailable lateral FWHM,
+or an ambiguous multi-pulse result shows a dash for the unavailable data. A single
+surviving pulse fills its direction's slot and leaves the other blank. More than
+two resolved pulses, or two in the same direction, cannot be assigned uniquely.
+These labels match traveling directions rather than tracking pulse history through
+mirror reflections. Older sweeps need rerunning to populate the new measurements.
+
 This first version uses time steps rather than a distance, since propagation
 speed differs in semiconductor and air. At most50 points, positive sweep step,
 1–20,000,000 time steps per point. End is included when reached by the increment.

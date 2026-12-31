@@ -47,8 +47,51 @@ def blocks(solver):
     yield arm_rows(solver.left)
 
 
-def spatial_lineout(solver, scale, x_um, half_range_mm):
-    """Fold unique residence samples onto physical z, summing directional powers."""
+def arm_sample_positions(config, side, samples, delay):
+    travel = np.asarray(samples)+1-config.temporal_substeps/2
+    distance = np.minimum(travel,delay-travel)
+    distance = C_MM_PS*config.dt_ps*distance/np.where(distance<0,config.group_index,1)
+    z = config.length_mm+distance if side=='right' else -distance
+    return z,travel<=delay/2
+
+
+def cavity_sample_position(solver, index):
+    """Physical z from the left facet for one unfolded unique-residence sample."""
+    c = solver.config
+    count = (c.nz-1)*c.temporal_substeps+1
+    right = len(solver.right.buffer)+len(solver.right.kernel)//2
+    dz = c.length_mm/c.nz
+    if index<count:
+        return float(dz/2+index*dz/c.temporal_substeps)
+    index -= count
+    if index<right:
+        return float(arm_sample_positions(c,'right',index,c.delay_steps[1])[0])
+    index -= right
+    if index<count:
+        return float(c.length_mm-dz/2-index*dz/c.temporal_substeps)
+    index -= count
+    return float(arm_sample_positions(c,'left',index,c.delay_steps[0])[0])
+
+
+def cavity_sample_direction(solver, index):
+    """Traveling direction at a unique-residence sample, including arm returns."""
+    c = solver.config
+    count = (c.nz-1)*c.temporal_substeps+1
+    right = len(solver.right.buffer)+len(solver.right.kernel)//2
+    if index<count:return 'right'
+    index -= count
+    if index<right:
+        outgoing = arm_sample_positions(c,'right',index,c.delay_steps[1])[1]
+        return 'right' if outgoing else 'left'
+    index -= right
+    if index<count:return 'left'
+    index -= count
+    outgoing = arm_sample_positions(c,'left',index,c.delay_steps[0])[1]
+    return 'left' if outgoing else 'right'
+
+
+def spatial_lineout(solver, scale, x_um, half_range_mm, *, intensity=None):
+    """Fold current fields or a fixed residence-intensity map onto physical z."""
     s,c = solver,solver.config
     if not math.isfinite(x_um) or abs(x_um)>c.window_width_um/2:
         raise ValueError('Choose a finite spatial lineout x inside the lateral window')
@@ -58,10 +101,14 @@ def spatial_lineout(solver, scale, x_um, half_range_mm):
     dz = c.length_mm/c.nz
     count = (c.nz-1)*c.temporal_substeps+1
     material_z = dz/2+np.arange(count)*dz/c.temporal_substeps
+    right_count = len(s.right.buffer)+len(s.right.kernel)//2
     parts = {1:[],-1:[]}
     for direction in (1,-1):
         field = s.plus if direction==1 else s.minus
-        if c.temporal_substeps==1:
+        if intensity is not None:
+            start = 0 if direction==1 else count+right_count
+            power = np.asarray(intensity[start:start+count,ix])*scale
+        elif c.temporal_substeps==1:
             values = field[:,ix] if direction==1 else field[::-1,ix]
         else:
             history = s.plus_history if direction==1 else s.minus_history
@@ -69,21 +116,22 @@ def spatial_lineout(solver, scale, x_um, half_range_mm):
             planes = history[order,:-1,ix] if direction==1 else history[order,:0:-1,ix]
             terminal = field[-1:,ix] if direction==1 else field[:1,ix]
             values = np.concatenate((planes.T.reshape(-1),terminal))
-        power = abs(values)**2*scale
+        if intensity is None:power = abs(values)**2*scale
         parts[direction].append((material_z,power if direction==1 else power[::-1]))
     for side,delay in zip(('left','right'),c.delay_steps):
         arm = getattr(s,side)
         half = len(arm.kernel)//2
-        tail = arm.history[(arm.hindex-half+np.arange(half))%len(arm.history),ix]
-        future = arm.buffer[(arm.index+np.arange(len(arm.buffer)))%len(arm.buffer),ix]
-        values = np.concatenate((tail,future))[::-1]
-        power = abs(values)**2*scale
+        size = len(arm.buffer)+half
+        if intensity is not None:
+            start = count if side=='right' else 2*count+right_count
+            power = np.asarray(intensity[start:start+size,ix])*scale
+        else:
+            tail = arm.history[(arm.hindex-half+np.arange(half))%len(arm.history),ix]
+            future = arm.buffer[(arm.index+np.arange(len(arm.buffer)))%len(arm.buffer),ix]
+            values = np.concatenate((tail,future))[::-1]
+            power = abs(values)**2*scale
         # Extra K-1 arm samples represent the two material half-section transits.
-        travel_samples = np.arange(len(values))+1-c.temporal_substeps/2
-        distance_samples = np.minimum(travel_samples,delay-travel_samples)
-        distance = C_MM_PS*c.dt_ps*distance_samples/np.where(distance_samples<0,c.group_index,1)
-        z = c.length_mm+distance if side=='right' else -distance
-        outgoing = travel_samples<=delay/2
+        z,outgoing = arm_sample_positions(c,side,np.arange(size),delay)
         direction = 1 if side=='right' else -1
         parts[direction].append((z[outgoing],power[outgoing]))
         parts[-direction].append((z[~outgoing],power[~outgoing]))
@@ -359,6 +407,9 @@ class BeamTest:
                 end=start+getattr(c,section+'_length_mm')*c.group_index/C_MM_PS
                 diode_sections.append({'start_ps':start,'end_ps':end,'section':section,'direction':direction})
                 start=end
+        spatial = spatial_lineout(s,self.scale,spatial_x_um,spatial_half_range_mm)
+        initial_spatial = spatial_lineout(s,self.scale,spatial_x_um,spatial_half_range_mm,intensity=self.initial)
+        spatial['initial'] = {key:initial_spatial[key] for key in ('z_mm','total')}
         return {'status':'paused','step':s.step_number,'dt_ps':c.dt_ps,'roundtrip_steps':c.roundtrip_steps,
                 'roundtrip_ps':n*c.dt_ps,'time_ps':s.step_number*c.dt_ps,'config':c.to_dict(),'spec':self.spec,
                 'initial_state':self.initial_state,'pulses':copy.deepcopy(self.pulses),
@@ -366,7 +417,7 @@ class BeamTest:
                 'energy_pj':energy,'energy_ratio':energy/initial_energy,'requested_x_um':x_um,'actual_x_um':float(s.x_um[ix]),
                 'initial':curve(initial,0),'current':curve(current,shift_ps),
                 'diode_sections':diode_sections,
-                'spatial':spatial_lineout(s,self.scale,spatial_x_um,spatial_half_range_mm),
+                'spatial':spatial,
                 'center_ps':self.center_ps,'view_ps':view_ps,'plot_shift_ps':plot_shift_ps,
                 'plot_bounds_ps':[self.center_ps-min(view_ps,period)/2,self.center_ps+min(view_ps,period)/2] if view_ps else [0,period],
                 'peak_shift_ps':float(((np.argmax(initial)-np.argmax(current))*c.dt_ps+period/2)%period-period/2),

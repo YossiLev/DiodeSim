@@ -88,6 +88,7 @@
   $("test-sweep-stop").onclick=()=>run(()=>api("/api/test/sweep/stop",{}));
   $("test-sweep-export").onclick=()=>download("diodesim-pulse-sweep.json",sweep);
   for(const id of ["test-sweep-profile-alignment","test-sweep-profile-scale"])$(id).onchange=redraw;
+  $("test-sweep-separated").onchange=redraw;
   for(const id of ["test-gain","test-absorber","test-passive"])$(id).onchange=controls;
   $("test-lineout").onclick=()=>run(lineout);
   $("test-view").onchange=()=>{redraw();if(snapshot&&status!=="running")run(lineout);};
@@ -201,11 +202,21 @@
         (windowPs>0?"The shared plot window follows the strongest departure from initial N in each chart, clipped to the recorded time range. ":"The complete recorded time range is shown. ")+
         "Colors match the final pulse curves."
       : "Each run records N at the represented z center of each section and the selected overlay x. Colors match the final pulse curves.";
+    const separate=$("test-sweep-separated").checked;
+    for(const pulse of [1,2])for(const metric of ["energy","ratio","fwhm"])
+      $(`test-sweep-p${pulse}-${metric}-head`).hidden=!separate;
     const tbody=$("test-sweep-results");tbody.replaceChildren();
     for(const point of sweep.completed){
       const row=document.createElement("tr");
-      for(const value of [fmt(point.value,6),point.status,point.status==="complete"?fmt(point.energy_pj,8):point.error,
-        fmt(point.energy_ratio,6),Number.isFinite(point.final_fwhm_ps)?fmt(point.final_fwhm_ps,5):"—",fmt(point.elapsed_ps,5)]){
+      const values=[fmt(point.value,6),point.status,point.status==="complete"?fmt(point.energy_pj,8):point.error,
+        fmt(point.energy_ratio,6),Number.isFinite(point.final_fwhm_ps)?fmt(point.final_fwhm_ps,5):"—"];
+      if(separate)for(const index of [0,1]){
+        const pulse=point.final_pulses?.[index];
+        for(const key of ["energy_pj","energy_ratio","fwhm_ps"])
+          values.push(Number.isFinite(pulse?.[key])?fmt(pulse[key],6):"—");
+      }
+      values.push(fmt(point.elapsed_ps,5));
+      for(const value of values){
         const cell=document.createElement("td");cell.textContent=value;row.append(cell);
       }tbody.append(row);
     }
@@ -217,7 +228,7 @@
       start_ps:section.start_ps+plotShift,end_ps:section.end_ps+plotShift}));
     const bounds=s.plot_bounds_ps
       ? [...s.plot_bounds_ps,0,Math.max(0,...s.initial.y,...s.current.y)||1] : null;
-    chart("test-chart",[s.initial,{...s.current,color:colors[1],dashed:true}],
+    chart("test-chart",[{...s.current,color:colors[0]},{...s.initial,color:colors[1],dashed:true}],
       plotShift?"Cavity travel time with picture shift (ps)":
         "Unfolded cavity travel time from left facet, heading right (ps)","Power density (W/μm)",
       bounds,null,{period_ps:s.roundtrip_ps,sections});
@@ -228,14 +239,16 @@
     $("test-energy-ratio").textContent=fmt(s.energy_ratio,6);
     $("test-carrier-means").textContent=`${fmt(s.carriers.gain_mean,5)} / ${fmt(s.carriers.absorber_mean,5)}`;
     $("test-warning").textContent=s.warnings.join(" ");
-    $("test-lineout-caption").textContent=`Original: solid teal; current: dashed orange. ${s.pulses?.length===2?"Two initial opposing pulses; energy totals include both. ":""}x=${fmt(s.requested_x_um,3)} μm, sampled x=${fmt(s.actual_x_um,3)} μm. Shared scale; no independent normalization. Position limits ${fmt(s.position_limits_mm[0],3)} to ${fmt(s.position_limits_mm[1],3)} mm. First segment: +z diode, then right arm, −z diode, left arm. Arm x is a facet reference.`;
+    $("test-lineout-caption").textContent=`Original: dashed orange; current: solid teal. ${s.pulses?.length===2?"Two initial opposing pulses; energy totals include both. ":""}x=${fmt(s.requested_x_um,3)} μm, sampled x=${fmt(s.actual_x_um,3)} μm. Shared scale; no independent normalization. Position limits ${fmt(s.position_limits_mm[0],3)} to ${fmt(s.position_limits_mm[1],3)} mm. First segment: +z diode, then right arm, −z diode, left arm. Arm x is a facet reference.`;
     const spatial=s.spatial;
     if(spatial){
-      chart("test-spatial-chart",[{x:spatial.z_mm,y:spatial.total}],
+      const curves=[{x:spatial.z_mm,y:spatial.total,color:colors[0]}];
+      if(spatial.initial)curves.push({x:spatial.initial.z_mm,y:spatial.initial.total,color:colors[1],dashed:true});
+      chart("test-spatial-chart",curves,
         "Physical z from diode center (mm)","Total power density (W/μm)",
-        [-spatial.half_range_mm,spatial.half_range_mm,0,Math.max(0,...spatial.total)||1],
+        [-spatial.half_range_mm,spatial.half_range_mm,0,Math.max(0,...spatial.total,...(spatial.initial?.total||[]))||1],
         null,{sections:spatial.diode_sections});
-      $("test-spatial-caption").textContent=`Step ${fmt(s.step,0)} · x=${fmt(spatial.requested_x_um,3)} μm (sampled ${fmt(spatial.actual_x_um,3)} μm). Rightward + leftward power density at each physical z. Diode center is 0 mm; pale teal marks gain and pale violet absorber. Range ±${fmt(spatial.half_range_mm,3)} mm. Arm profiles retain the facet-referred lumped-optics approximation. Time-chart display shifts do not affect this view.`;
+      $("test-spatial-caption").textContent=`Original: dashed orange; current: solid teal. Step ${fmt(s.step,0)} · x=${fmt(spatial.requested_x_um,3)} μm (sampled ${fmt(spatial.actual_x_um,3)} μm). Rightward + leftward power density at each physical z, with a shared scale. Diode center is 0 mm; pale teal marks gain and pale violet absorber. Range ±${fmt(spatial.half_range_mm,3)} mm. Arm profiles retain the facet-referred lumped-optics approximation. Time-chart display shifts do not affect this view.`;
     }
     const p=canvasContext($("test-carriers"));if(!p)return;
     const {ctx,w,h}=p,l=55*textScale,r=22*textScale,t=28*textScale,b=42*textScale;

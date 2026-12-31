@@ -261,6 +261,7 @@ def test_single_pulse_bench_isolated_incremental_and_readonly_lineouts(service):
     service('/api/test/advance',{'steps':19})
     one=wait_for(service,'/api/test/state',lambda s:s['status']=='paused' and s['snapshot']['step']==19)
     assert one['snapshot']['energy_ratio']==pytest.approx(1)
+    assert one['snapshot']['spatial']['initial']==original['snapshot']['spatial']['initial']
     service('/api/test/lineout',{'x_um':80,'shift_ps':13,'view_ps':0,'plot_shift_ps':-25,
         'spatial_x_um':60,'spatial_half_range_mm':35})
     line=service('/api/test/state')
@@ -273,6 +274,7 @@ def test_single_pulse_bench_isolated_incremental_and_readonly_lineouts(service):
     assert line['snapshot']['energy_pj']==one['snapshot']['energy_pj']
     service('/api/test/advance',{'steps':23})
     two=wait_for(service,'/api/test/state',lambda s:s['status']=='paused' and s['snapshot']['step']==42)
+    assert two['snapshot']['spatial']['initial']==line['snapshot']['spatial']['initial']
     assert two['snapshot']['plot_shift_ps']==-25
     with pytest.raises(urllib.error.HTTPError):
         service('/api/test/lineout',{'x_um':0,'plot_shift_ps':True})
@@ -317,6 +319,12 @@ def test_opposing_pulse_initialization_and_validation_preserve_live_state(servic
     assert [r['initial_duration_ps'] for r in sweep['completed']]==[10,20,30]
     assert all(r['initial_pulses'][1]['duration_ps']==30 for r in sweep['completed'])
     assert all(r['initial_energy_pj']==5 for r in sweep['completed'])
+    assert all(r['pulse_detection']['count']==2 for r in sweep['completed'])
+    for row in sweep['completed']:
+        assert len(row['final_pulses'])==2
+        assert sum(p['energy_pj'] for p in row['final_pulses'])==pytest.approx(row['energy_pj'])
+        for measured,initial_pulse in zip(row['final_pulses'],row['initial_pulses']):
+            assert measured['energy_ratio']==pytest.approx(measured['energy_pj']/initial_pulse['energy_pj'])
     assert service('/api/test/state')['snapshot']==done['snapshot']
     assert service('/api/state')['snapshot']==before
 

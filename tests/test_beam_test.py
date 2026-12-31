@@ -19,6 +19,8 @@ def test_physical_z_lineout_shows_opposing_air_motion(tmp_path,monkeypatch,backe
         'second_pulse':{'position_mm':10}},tmp_path)
     try:
         before=b.snapshot()['spatial']
+        np.testing.assert_allclose(before['initial']['z_mm'],before['z_mm'])
+        np.testing.assert_allclose(before['initial']['total'],before['total'],rtol=2e-14,atol=1e-18)
         def peak(profile,key):return profile['z_mm'][int(np.argmax(profile[key]))]
         tol=C_MM_PS*cfg.dt_ps*(k/2+1)
         assert peak(before,'rightward')==pytest.approx(-7.5,abs=tol)
@@ -28,6 +30,7 @@ def test_physical_z_lineout_shows_opposing_air_motion(tmp_path,monkeypatch,backe
         assert np.all(np.diff(before['z_mm'])>0)
         b.solver.advance(20)
         after=b.snapshot()['spatial']
+        assert after['initial']==before['initial'],'Starting shapes remain at their original physical positions'
         assert peak(after,'rightward')-peak(before,'rightward')==pytest.approx(20*C_MM_PS*cfg.dt_ps,abs=1e-10)
         assert peak(after,'leftward')-peak(before,'leftward')==pytest.approx(-20*C_MM_PS*cfg.dt_ps,abs=1e-10)
         arrays=[a.copy() for a in blocks(b.solver)]
@@ -35,6 +38,7 @@ def test_physical_z_lineout_shows_opposing_air_motion(tmp_path,monkeypatch,backe
         assert shifted==after,'Physical positions are independent of the temporal chart controls'
         wide=b.snapshot(spatial_x_um=80,spatial_half_range_mm=1e6)['spatial']
         assert len(wide['z_mm'])<=2000
+        assert len(wide['initial']['z_mm'])<=2000
         assert wide['requested_x_um']==80
         assert wide['actual_x_um']==b.solver.x_um[np.argmin(abs(b.solver.x_um-80))]
         assert wide['z_mm'][0]==pytest.approx(wide['cavity_limits_mm'][0])

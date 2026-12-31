@@ -6,7 +6,7 @@ import time
 
 import numpy as np
 
-from .beam_test import BeamTest, blocks
+from .beam_test import BeamTest, blocks, cavity_sample_position, cavity_sample_direction
 from .config import Configuration
 
 
@@ -88,6 +88,91 @@ def pulse_fwhm_ps(line, dt):
     return float(sum(crossings)*dt)
 
 
+def resolved_pulse_peaks(power):
+    """Up to three disjoint half-maximum lobes; reject CW and numerical tails."""
+    power = np.asarray(power)
+    if len(power)<3 or not np.isfinite(power).all() or np.max(power)<=0:
+        return []
+    top = float(np.max(power))
+    if np.min(power)>top/2:
+        return []
+    candidates = np.flatnonzero((power>np.roll(power,1)) & (power>=np.roll(power,-1)) & (power>=top*1e-8))
+    candidates = candidates[np.argsort(-power[candidates],kind='stable')]
+    occupied = np.zeros(len(power),dtype=bool)
+    peaks = []
+    for peak in candidates[:64]:
+        below = np.flatnonzero(power<=power[peak]/2)
+        if not len(below):continue
+        distances = (below-peak)%len(power)
+        left,right = len(power)-int(distances.max()),int(distances.min())
+        support = (np.arange(-left+1,right)+peak)%len(power)
+        if np.any(occupied[support]) or np.max(power[support])>power[peak]*(1+1e-12):
+            continue
+        peaks.append(int(peak));occupied[support]=True
+        if len(peaks)==3:break
+    return sorted(peaks)
+
+
+def bounded_fwhm_ps(line, dt):
+    """FWHM inside a pulse basin, without wrapping across a different pulse."""
+    peak = int(np.argmax(line))
+    half = float(line[peak])/2
+    if half<=0:return None
+    left = np.flatnonzero(line[:peak]<=half)
+    right = np.flatnonzero(line[peak+1:]<=half)+peak+1
+    if not len(left) or not len(right):return None
+    a,b = int(left[-1]),int(right[0])
+    lo = a+(half-line[a])/(line[a+1]-line[a])
+    hi = b-1+(line[b-1]-half)/(line[b-1]-line[b])
+    return float((hi-lo)*dt)
+
+
+def separate_final_pulses(power, line, solver, initial_pulses):
+    """Measure final basins and match pulses by their initial traveling direction."""
+    power,line = np.asarray(power),np.asarray(line)
+    peaks = resolved_pulse_peaks(power)
+    result = {'count':len(peaks),'status':'missing','pulses':[None,None]}
+    if len(initial_pulses)!=2 or not peaks:return result
+    if len(peaks)>2:
+        result['status']='ambiguous';return result
+    n = len(power)
+    if len(peaks)==2:
+        cuts = []
+        for start,stop in ((peaks[0],peaks[1]),(peaks[1],peaks[0]+n)):
+            gap = np.arange(start+1,stop)
+            values = power[gap%n]
+            lows = np.flatnonzero(values==np.min(values))
+            cuts.append(int(gap[lows[len(lows)//2]]%n))
+        basins = []
+        for peak in peaks:
+            # Select the interval between cuts containing this peak.
+            start,stop = cuts
+            if (peak-start)%n>(stop-start)%n:start,stop=stop,start
+            basins.append((start+1+np.arange((stop-start)%n))%n)
+    else:
+        # Unwrap the one surviving lobe around its minimum before measuring it.
+        cut = int(np.argmin(power))
+        basins = [(cut+1+np.arange(n))%n]
+    measured = []
+    for peak,indices in zip(peaks,basins):
+        measured.append({'energy_pj':float(np.sum(power[indices])*solver.config.dt_ps),
+            'fwhm_ps':bounded_fwhm_ps(np.r_[line[(indices[0]-1)%n],line[indices]],solver.config.dt_ps),
+            'direction':cavity_sample_direction(solver,peak),
+            'z_mm':cavity_sample_position(solver,peak),'peak_time_ps':float((peak+.5)*solver.config.dt_ps)})
+    if len({p['direction'] for p in measured})!=len(measured):
+        result['status']='ambiguous';return result
+    result['status']='resolved' if len(measured)==2 else 'one_pulse'
+    for value in measured:
+        matches = [i for i,p in enumerate(initial_pulses)
+                   if p.get('direction','right' if i==0 else 'left')==value['direction']]
+        if len(matches)!=1:continue
+        initial = matches[0]
+        value.update(pulse=initial+1,initial_energy_pj=initial_pulses[initial]['energy_pj'],
+                     energy_ratio=value['energy_pj']/initial_pulses[initial]['energy_pj'])
+        result['pulses'][initial]=value
+    return result
+
+
 def pulse_profile(line, dt, requested_x_um, actual_x_um, window_ps):
     """Keep a bounded lineout with its peak and its original cavity time."""
     peak = int(np.argmax(line))
@@ -117,17 +202,22 @@ def pulse_profile(line, dt, requested_x_um, actual_x_um, window_ps):
         'fwhm_ps':pulse_fwhm_ps(line,dt)}
 
 
-def final_observation(solver, scale, x_um, window_ps):
+def final_observation(solver, scale, x_um, window_ps, *, initial_pulses=None):
     """Energy plus a bounded, peak-centered final lineout on an unchanged scale."""
     c = solver.config
     ix = int(np.argmin(abs(solver.x_um-x_um)))
-    lines, norm = [], 0.0
+    lines, powers, norm = [], [], 0.0
     for a in blocks(solver):
         intensity = abs(a)**2
         norm += float(np.sum(intensity))
         lines.append(intensity[:,ix]*scale)
+        if initial_pulses is not None:powers.append(np.sum(intensity,axis=1)*scale*c.window_width_um/c.nx)
     energy = norm*c.window_width_um/c.nx*c.dt_ps*scale
-    return energy, pulse_profile(np.concatenate(lines), c.dt_ps, x_um, solver.x_um[ix], window_ps)
+    line = np.concatenate(lines)
+    profile = pulse_profile(line,c.dt_ps,x_um,solver.x_um[ix],window_ps)
+    if initial_pulses is not None:
+        return energy,profile,separate_final_pulses(np.concatenate(powers),line,solver,initial_pulses)
+    return energy,profile
 
 
 class PulseSweep:
@@ -181,7 +271,11 @@ class PulseSweep:
                 return
             x_um = self.plan.get('profile_x_um', 0)
             window_ps = self.plan.get('profile_window_ps', 100)
-            energy, profile = final_observation(s, b.scale, x_um, window_ps)
+            separated = None
+            if len(b.pulses)==2:
+                energy,profile,separated = final_observation(s,b.scale,x_um,window_ps,initial_pulses=b.pulses)
+            else:
+                energy,profile = final_observation(s,b.scale,x_um,window_ps)
             carrier_history = self.carrier_history.snapshot()
             if self.initial_profile is None:
                 ix = int(np.argmin(abs(s.x_um-x_um)))
@@ -195,6 +289,8 @@ class PulseSweep:
                 'initial_energy_pj': b.energy, 'initial_duration_ps': b.fwhm, 'energy_pj': energy,
                 'initial_pulses': copy.deepcopy(b.pulses),
                 'final_fwhm_ps': profile['fwhm_ps'],
+                'final_pulses': separated['pulses'] if separated is not None else None,
+                'pulse_detection': {key:value for key,value in separated.items() if key!='pulses'} if separated is not None else None,
                 'energy_ratio': energy/b.energy, 'seconds': time.monotonic()-self.started,
                 'warnings': list(b.warnings),'profile':profile,
                 'carrier_history':carrier_history})

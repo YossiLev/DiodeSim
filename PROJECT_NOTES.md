@@ -3101,3 +3101,81 @@ Activation: restart Python server and refresh browser, then Create/reset test
 pulses; no C rebuild. No new outstanding issues. Suggested next: use Two opposing
 and advance short increments to inspect approach, passage and material interaction
 in the centered physical view. Existing arm/calibration limitations remain.
+
+## Optional per-pulse sweep summary — 2026-12-31
+
+Added Show separate final metrics for pulse1 and pulse2 above the sweep summary
+table. It reveals six additional columns: final energy(pJ), energy/own initial
+energy and FWHM(ps) for each initial pulse, alongside existing total metrics.
+User clarified matching by original traveling direction rather than reversed
+physical order. Final rightward/leftward peaks therefore match the corresponding
+initial directions regardless of left/right position. This is a direction label,
+not pulse-history tracking through mirror reflections. Arm return direction is
+included in classification using the same geometry as the physical-z chart.
+
+Every paired sweep point now retains compact final_pulses (two nullable slots)
+and pulse_detection metadata in results/API/JSON. The display option can be toggled
+after completion without new API requests or a rerun. Old or single-pulse records
+show dashes when the option is enabled. Energy ratios use each point's own initial
+pulse energies, including pulse1 energy sweeps. Existing totals/plots remain.
+
+Analysis uses full-resolution unique-residence power integrated across all x;
+up to64 strongest local maxima above1e-8 of the global peak are checked for disjoint
+half-maximum lobes. Two lobes are partitioned at the minima in their circular gaps,
+counting every sample once and retaining background. Energies integrate power*dt
+in each basin. Each FWHM uses the selected overlay-x intensity and interpolated
+crossings within its basin, independently of display windows/normalization.
+No signal/CW yields no pulse; one survivor fills its direction's slot and leaves
+the other null. More than two resolved lobes or two in the same direction leave
+the pair ambiguous/null. A local transverse node may leave just its FWHM null
+while energy/ratio remain valid. Null metrics display —. No evolution/RNG/C ABI
+or binary changes. Updated README/HOW_TO_RUN/MODEL and table guidance.
+
+Verification:316 Python tests passed in76.90s, DIODESIM_THREADS=2, including
+isolated HTTP/process tests. New checks cover separate energies and ratios,
+interpolated/seam-wrapped widths, direction matching independent of initial spatial
+order, opposing directions at identical final z, one missing pulse, lateral-node
+missing FWHM, dark/CW/ambiguous signals, weak pulses, exact energy partition,
+window/x independence and both backends' paired sweeps. All8 Node suites and JS
+syntax/whitespace checks passed. Isolated Chrome verified post-completion toggling,
+API/table agreement, missing-pulse dashes, preserved totals and no advancement,
+without JS exceptions. Screenshot:/tmp/diodesim-separated-summary.png. Live user
+server/runs were untouched; tests used standing authorization.
+
+Activation: restart Python server and refresh browser, then rerun older sweeps
+to capture the additional measurements. Enable the checkbox above their summary
+table. No C rebuild. No new outstanding issues; peak/identity conventions are
+documented diagnostic assumptions. Suggested next: inspect per-direction energy
+and width changes across the user's two-pulse parameter scans.
+
+## Initial/current styles and starting physical shapes — 2026-12-31
+
+Swapped the Initial versus current pulse chart styles: original/start is now
+dashed orange, current is solid teal. The current curve draws first and the
+starting reference last so the orange dashes remain visible when they coincide.
+Updated both static and live captions.
+
+Added starting-pulse shapes to Total power density versus physical z, using the
+same styles and one shared vertical scale that includes both initial and current
+peaks. spatial_lineout can now fold the immutable initial residence-intensity map
+as well as live complex fields. Snapshots add spatial.initial with its independently
+bounded z_mm/total curves. This uses the existing initial disk map without new
+stored fields; it remains fixed as fields/history indices evolve, while resampling
+the chosen spatial x/range. Temporal shifts still do not affect physical positions.
+No propagation, normalization, sweep metrics, C code or state format changed.
+Updated README/HOW_TO_RUN/MODEL.
+
+Verification:151 targeted pulse/sweep/power-unit cases passed. Expanded physical
+reference assertions passed in all12 physical-z cases, covering initial/current
+agreement at creation, unchanged starting shapes after advance, both backends and
+K1/K5, and bounded wide-view transport. Two isolated API integration tests passed,
+including reference persistence across advancement and lineout updates. All8 Node
+suites, JS syntax and diff whitespace checks passed. Isolated Chrome verified
+both charts' actual colors/dash styles, immutable starting shapes after advancement,
+and existing controls/summary workflows with no JS errors. Screenshot:
+/tmp/diodesim-initial-overlays.png. Live user simulation/test was untouched.
+
+Activation: restart Python server, refresh browser and Create/reset test pulses
+to load the new physical reference payload; no C rebuild. No new outstanding
+issues. Suggested next: compare the orange starting outlines with the evolving
+teal curves while stepping opposing pulses through the marked diode.
